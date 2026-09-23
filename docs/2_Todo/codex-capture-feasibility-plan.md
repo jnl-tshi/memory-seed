@@ -3,8 +3,8 @@ title: "Codex capture feasibility tranche"
 date: "2026-09-21"
 priority: P0
 status: discovery-in-progress
-next_action: "Complete interactive design discovery with JNL, then approve a bounded synthetic-data implementation plan."
-blocked_by: "Target Codex workflow, capture boundary, identity binding, and approval interaction are unresolved."
+next_action: "Complete the trial-boundary and acceptance decisions with JNL, then approve a bounded synthetic-data implementation plan."
+blocked_by: "The trial boundary and acceptance criteria remain unresolved; App Server user-input attestation and human-only approval capability remain unverified."
 source:
   - "docs/2_Todo/hosted-memory-mvp-programme.md"
 ---
@@ -29,9 +29,9 @@ These are documentation and repository findings, not a successful end-to-end fea
 
 ## Design discovery decisions for JNL
 
-1. **Target workflow:** must capture work in the existing Codex desktop app, a Codex CLI session, an App Server-owned client session, or more than one? This determines whether the documented surface satisfies the product journey.
-2. **Evidence boundary:** capture all accessible conversation/tool events, only explicitly marked decisions, or both? Decide whether tool-result bodies are needed in the first proof or metadata/digests suffice.
-3. **Identity and approval:** choose how a local session binds to an authenticated hosted member and project, and what user-visible interaction may present an exact approval. A transcript statement cannot prove approval identity.
+1. **Target workflow — settled 2026-09-23:** the first spike targets an App Server-owned Codex session. Passive capture of existing Codex desktop conversations is outside this spike and remains unproven; it must not be implied by a successful App Server result.
+2. **Evidence boundary — settled 2026-09-23:** synthetic golden sessions capture full user and agent message text. Tool-call arguments and results use structured metadata plus digests by default; exact tool bodies are permitted only in explicitly allowlisted synthetic fixtures where they are needed to prove replay semantics. Raw reasoning is excluded entirely.
+3. **Identity and approval — contract already settled; capability remains to prove:** bind the adapter through GitHub OAuth device flow to the authenticated member and selected project. Approval must use a client confirmation surface that the working agent cannot answer; if Codex cannot provide one, the fallback is the separately signed one-mutation page recorded in the hosted programme. A transcript statement cannot prove approval identity.
 4. **Trial boundary:** choose local-only synthetic replay versus a disposable live Codex session, permitted network/provider use, timebox, and what missing event or identity capability makes the trial a no-go.
 5. **Acceptance:** set the required golden sessions, negative controls, replay/pause cases, and evidence needed before moving to P0.3.
 
