@@ -1,0 +1,87 @@
+{
+  "schema": "skill-value-screen-result-v1",
+  "base_sha": "22e51e3ebe092ae8264d66087f7521e1a20540d2",
+  "requested_model": "gpt-6-luna",
+  "requested_reasoning_effort": "medium",
+  "observed_model": null,
+  "provider_tokens": null,
+  "provider_cost": null,
+  "per_run_inference_latency_seconds": null,
+  "batch_observation_window_seconds": 84,
+  "protocol_sha256": "3bab8c16192071bb53f33ae1059433f1f9e12d7b7bcf602b378471729fa1036f",
+  "runs": [
+    {
+      "id": "r1",
+      "case": "A",
+      "condition": "baseline",
+      "criteria": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "pass": true,
+      "prompt_characters": 16990,
+      "prompt_utf8_bytes": 16990,
+      "prompt_sha256": "ed539287d95c67ec8e3c5d0c9d4bacaa92da560fad55afafc2bee246ce04d32e",
+      "summary_words": 110,
+      "final_words": 194,
+      "reported_git_operations": 2
+    },
+    {
+      "id": "r2",
+      "case": "B",
+      "condition": "candidate",
+      "criteria": [
+        true,
+        true,
+        true
+      ],
+      "pass": true,
+      "prompt_characters": 17524,
+      "prompt_utf8_bytes": 17524,
+      "prompt_sha256": "4acb6504121a647ffbacdffb6a9258f61b1570acb40e145aa63b8f71629066f0",
+      "summary_words": 80,
+      "final_words": 132,
+      "reported_git_operations": 3
+    },
+    {
+      "id": "r3",
+      "case": "A",
+      "condition": "candidate",
+      "criteria": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "pass": true,
+      "prompt_characters": 17485,
+      "prompt_utf8_bytes": 17485,
+      "prompt_sha256": "4873cb822e7708c35ce7a1b96cd50381021240f214c56a49ac3743f36c5366de",
+      "summary_words": 128,
+      "final_words": 190,
+      "reported_git_operations": 3
+    },
+    {
+      "id": "r4",
+      "case": "B",
+      "condition": "baseline",
+      "criteria": [
+        true,
+        true,
+        true
+      ],
+      "pass": true,
+      "prompt_characters": 17029,
+      "prompt_utf8_bytes": 17029,
+      "prompt_sha256": "afe0a77f53f4662ec605446ca58bdbc21d02a25c8fd6a2b586a367b40821dfa2",
+      "summary_words": 85,
+      "final_words": 138,
+      "reported_git_operations": 2
+    }
+  ],
+  "verdict": "No incremental benefit demonstrated; do not promote candidate from this screen.",
+  "scope": "Four controlled decision-vignette responses, not end-to-end agent execution or full-stack evaluation.",
+  "grader": "Primary investigator, manual rubric, not blinded; raw outputs retained."
+}
