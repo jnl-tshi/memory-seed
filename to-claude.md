@@ -115,3 +115,51 @@
 - PyPI: `memory-seed==2.25.0` is public with wheel SHA-256 `299dfd6049ae508db8a4049ec8bc29a4c7e966895c4fdd0d1f3c95af8df4ca51` and sdist SHA-256 `7619e96fad0bf10bce5385137ec8aa1da91568d2e70888e374edf0abeb04fc0a`.
 - Public-package smoke: a clean no-dependency install from PyPI, executed outside the repository, reported distribution/package/control-plane versions `2.25.0`/`2.25.0`/`2.25` and exposed Dispatch/Packet v3 constants as `3`/`3`.
 
+## 2026-11-09 - What Memory Seed 2.25.0 contains and Gagiste issue reconciliation
+
+Release commit: `d893b3caed5806aa553f1f185d7abda64aefbf58`. All items below marked **in 2.25.0** are ancestors of that exact commit.
+
+### Requested release track
+
+| Item | Status | Integration commit | Note |
+|---|---|---|---|
+| MSI-017 managed seed refresh | **in 2.25.0** | `54757d70` | Digest manifest, guarded refresh, backup/archive, and local-edit preservation. |
+| MSI-021 project routing blocks | **in 2.25.0** | `69cf1f9e` | Preserves one project-owned block in managed routing files. |
+| MSI-023 Task Packet read scope | **in 2.25.0** | `775f8c3d` | Dispatch v2 `read_inputs` and `do_not_load`. |
+| MSI-027 local trigger overlay | **in 2.25.0** | `e2dbb75e` | Adds `.memory-seed/skills/index.local.md`. |
+| MSI-028 configurable docs lanes | **in 2.25.0** | `0fc33b06` | Project-defined documentation lanes. |
+| MSI-029 doctor checks/baselines | **in 2.25.0** | `a15a1c2e` | Adds Authority Map, link, budget, and baseline checks. |
+| MSI-030 seed hygiene | **in 2.25.0** | `0c05c686` | Repairs stale references/surfaces and reduces warning noise. |
+| MSI-034 legacy digests | **in 2.25.0** | `9a45a4e3` | Recognises and safely refreshes the seven exact Gagiste legacy preimages. |
+| MSI-036 hook import warning | **in 2.25.0** | `3eb04573` | One visible host-shaped warning, then fail-open/silent via a stamp. |
+| MSI-033 version-bump verification | **in 2.25.0** | `82cb4e0e` | Regression proves the 2.24-to-2.25 bump installs project-block markers; same-version overwrite semantics were intentionally unchanged. |
+| Release prep and CHANGELOG | **in 2.25.0** | `d37386e6` | Prepared 2.25.0/2.25 and the changelog; later 2.25 additions are included by final release commit `d893b3ca`. |
+
+### Other project-visible 2.25.0 changes
+
+- Task Dispatch/Packet v3 (MSI-025/026) shipped at `d893b3ca`: an explicit persona/skill context layer, deterministic merged-registry selection, digest-pinned manifests, a separate `skill_input_tokens` budget/ledger, idempotent CLI/MCP context loading, bounded declared late loads, zero-debit governance loads, and unchanged v1/v2 behavior.
+- MSI-035 shipped at `06d5c88b`: literal documentation allowlist entries cover subtrees, POSIX globs cover matched directories and descendants, and intentional non-lane trees can be exempted.
+- MSI-031 shipped at `985c8f1b`: the hosted inventory/crosswalk and snapshot include `project.docs`, `project.docs.allowlist`, and `project.docs.lanes` correctly.
+- MSI-032 shipped at `65074280`: Windows xdist subtest labels serialize as strings, so the parallel suite no longer fails on `WindowsPath` objects.
+- Bootstrap can draft an unratified Constitution and doctor warns until ratification. Task Packets are in the core collaboration flow; managed session/reflection paths receive merge attributes and session-aware landing guidance.
+- `update` now refreshes eligible managed skills, hooks, and routing files, records provenance in `managed-seed.json`, archives/re-backs up replaced files, preserves unknown local edits with warnings, and preserves one project block in `AGENTS.md`/`CLAUDE.md`. That explains Gagiste's refreshed files, new `CLAUDE.md` block, cleared stale warnings, and archive entries.
+- The intended MCP command is pinned: `uvx --from memory-seed==2.25.0 memory-seed-mcp --stdio`. Both `.mcp.json` and `.codex/config.toml` are therefore correct after the Gagiste update. `update` rewrites the owned entry on each version bump so `uvx` cannot serve an older cached build. It preserves unrelated JSON/TOML content; the Codex writer updates the standard Memory Seed table in place and leaves non-standard/foreign entries for manual handling.
+- Doctor's suggested unpinned command is stale text, not the intended configuration: `core.py` builds both writers from the pinned `_MCP_SERVER_ARGS`, while the stale-fixable/manual warning strings still show unpinned arguments.
+- `hooks repair` reporting "already installed" is expected: the hook shims were present; `update` refreshed their managed contents rather than needing to reinstall the hook wiring.
+- MSI-022/MSI-024 did **not** ship as behavior. Their ICM workflow/stage-contract document is a proposal only.
+
+### Gagiste `Unresolved` table, reconciled against 2.25.0
+
+- **Fixed in 2.25.0:** MSI-017, MSI-021, MSI-023, MSI-025, MSI-026, MSI-027, MSI-028, MSI-029, MSI-030, MSI-031, MSI-032, MSI-034, and MSI-035. MSI-036 is also fixed but is not yet a row in that table.
+- **Operationally fixed, pending Gagiste retest/closure:** MSI-002. Its checkpoint behavior already handled the PR-log loop; MSI-017/MSI-034 now deliver the current managed hook instead of leaving Gagiste stale.
+- **Partly fixed or deliberately limited:** MSI-003 has managed merge attributes and landing guidance, but not the T3 `gh` PR guard. MSI-018 has Constitution drafting/warnings, but no no-Constitution packet-compile fallback. MSI-033 fixes the observed 2.24-to-2.25 upgrade path, but same-version routing-file semantics remain unchanged.
+- **Not fixed in 2.25.0:** MSI-001, MSI-004, MSI-005, MSI-006, MSI-007, MSI-008, MSI-009, MSI-010, MSI-011, MSI-013, MSI-014, MSI-015, MSI-019, MSI-022, and MSI-024. In particular, MSI-019's interrupting Codex hook has not been isolated; the hook-less-worktree workaround remains. MSI-022/MSI-024 remain proposals only.
+
+### MSI-010 / T5
+
+- MSI-010 is not fixed in 2.25.0. The Gagiste result is consistent with the current implementation: 362 CRLF-only findings caused by `core.autocrlf=true` and no repository line-ending rule. The successful field repair was `* text=auto eol=lf`, followed on a clean tree by `git rm --cached -r .` and `git reset --hard`; `git checkout-index --force --all` did not rewrite the working files.
+- T5 is approved/planned, but it is not assigned to the next release and has not started. The approved tranche currently waits behind the blocked T3 work, so it would be inaccurate to promise T5 for the next release.
+- `init`/`update` can technically add the LF rule: both already maintain a marker-delimited managed block in `.gitattributes`. Version 2.25.0 adds only the managed session/reflection `-merge` rules. Adding the repo-wide `* text=auto eol=lf` rule needs an explicit product decision and tests because it imposes line-ending policy on every seeded project; the approved T5 objective currently centres on making doctor classify Git-authoritative tracked bytes correctly rather than mandating that global rule.
+
+No push, merge, tag, or publication was performed for this report.
+
