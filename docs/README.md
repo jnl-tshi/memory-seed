@@ -87,6 +87,7 @@ listed exception inside a lane.
 | `3_Spec/draft/` | candidate contracts, not yet binding (`spec_binding: draft` or `candidate`) | keep |
 | `3_Spec/deprecated/` | retired contracts kept for provenance (`spec_binding: deprecated`) | keep |
 | `4_Reference/trace-humanised-dashboard-references/` | generated Trace design mockups cited by the Living Archive proposal; raw captures archived 2026-07-20 | keep |
+| `4_Reference/brand/` | official Memory Seed logo masters (SVG) and their usage note, adopted 2026-11-15 | keep |
 
 > The two `1_Inbox/memory-seed-*-proposals/` entries were removed 2026-07-20 when both sets were retired
 > to `7_Replaced/`. Superseded documents sit flat in their lane, so no replacement entry is needed.
