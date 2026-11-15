@@ -31,6 +31,7 @@ docs:
     - 4_Reference/archived
     - 4_Reference/memory-trace-phase0-baseline
     - 4_Reference/trace-humanised-dashboard-references
+    - 4_Reference/brand
     - 5_Completed/agent-templates
 
 # Shared planning policy. Local/task settings may tighten these values only.
