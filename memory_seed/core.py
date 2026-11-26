@@ -6423,8 +6423,8 @@ def stale_adr_anchors(cwd: Path | str = ".") -> list[tuple[str, str, str]]:
 
     _, timestamps = _known_entry_ids_and_timestamps(resolve_runtime(cwd).memory_dir / "sessions")
 
-    def when(ref: str) -> tuple[str, str]:
-        return (timestamps.get(ref.split(":", 1)[0], ""), ref)
+    def when(ref: str) -> str:
+        return timestamps.get(ref.split(":", 1)[0], "")
 
     stale: list[tuple[str, str, str]] = []
     for path in sorted(directory.glob("*.md")):
@@ -6440,9 +6440,10 @@ def stale_adr_anchors(cwd: Path | str = ".") -> list[tuple[str, str, str]]:
         for event in record.events:
             members |= {r for r in (event.supporting_decisions or ())
                         if not r.startswith("founding:")}
-        live = sorted(members - retired, key=when)
-        if live and live[-1] != head:
-            stale.append((record.adr_id, head, live[-1]))
+        head_timestamp = when(head)
+        later = [ref for ref in members - retired if when(ref) > head_timestamp]
+        if later:
+            stale.append((record.adr_id, head, max(later, key=when)))
     return stale
 
 
