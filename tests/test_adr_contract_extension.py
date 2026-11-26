@@ -767,6 +767,73 @@ class StaleAnchorTests(ProjectFixture):
         )
         self.assertEqual(stale_adr_anchors(root), [])
 
+    def test_only_a_member_from_a_strictly_later_entry_makes_the_anchor_stale(self):
+        from memory_seed.core import stale_adr_anchors
+
+        root = self.make_project()
+        session = root / ".memory-seed" / "sessions" / "2026-08-06.md"
+        session.write_text(
+            session.read_text(encoding="utf-8")
+            + """
+
+#### D2 - Supporting decision from the same entry
+
+- D: Add supporting detail without moving the concern in time.
+- R: The detail was decided in the same session entry as D1.
+
+## 2026-08-06 11:00 - Later decision
+
+```yaml
+entry_id: mse_later00000000001
+user_initials: JNL
+agent_type: codex
+project_path: .
+subproject_path: null
+```
+
+### Decisions
+
+#### D1 - Decision from a later entry
+
+- D: Move the concern later.
+- R: This decision was recorded in a strictly later session entry.
+""",
+            encoding="utf-8",
+        )
+        result = promote_decision(
+            root, adr_id="adr_anchor", source_entry_id="mse_extension0000001",
+            source_decision="d1", title="Anchored", topics=(), user_initials="JNL",
+            agent_type="claude", source="derived", decision="D.", why="W.",
+            timestamp="2026-08-08T10:00:00Z",
+        )
+        self.assertTrue(result.ok, result.issues)
+        transition_adr(
+            root, adr_id="adr_anchor", status="accepted",
+            decision_ref="mse_extension0000001:d1", update_entry_id="mse_extension0000001",
+            source="derived", timestamp="2026-08-08T10:01:00Z",
+        )
+        same_entry = add_context(
+            root, adr_id="adr_anchor", supporting_decisions=("mse_extension0000001:d2",),
+            reason="Supporting detail from the head's entry.",
+            update_entry_id="mse_extension0000001", source="derived",
+            timestamp="2026-08-08T10:02:00Z",
+        )
+        self.assertTrue(same_entry.ok, same_entry.issues)
+
+        self.assertEqual(stale_adr_anchors(root), [])
+
+        later_entry = add_context(
+            root, adr_id="adr_anchor", supporting_decisions=("mse_later00000000001:d1",),
+            reason="A member from a strictly later entry.",
+            update_entry_id="mse_later00000000001", source="derived",
+            timestamp="2026-08-08T10:03:00Z",
+        )
+        self.assertTrue(later_entry.ok, later_entry.issues)
+        self.assertEqual(
+            stale_adr_anchors(root),
+            [("adr_anchor", "mse_extension0000001:d1", "mse_later00000000001:d1")],
+        )
+
 
 class ReproposeAfterRejectTests(ProjectFixture):
     """A revision's text is fixed at proposal time, so a rejected ref must be re-proposable.
