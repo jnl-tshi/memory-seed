@@ -45,8 +45,9 @@ Memory Seed replaces these pstack playbooks. Do not run them: `session-pickup`, 
    a "why" question or describe current state. Check ground truth (the repo, the mailbox, the live
    service) before you list something as open.
 2. **Align.** Agree the goal, scope and what "done" means. Ask every blocking question up front.
-3. **Plan.** Match a pstack playbook and copy its steps into the task list. Get the user's approval
-   before anything large, outward-facing or hard to undo.
+3. **Plan.** Match a pstack playbook and copy its steps into the task list. A multi-task plan ends with
+   Memory Seed's `memory-seed/plan-dispatch` JSON block (see `design_discovery.md`), one objective per
+   task. Get the user's approval of the plan (see Approval gates).
 4. **Implement.** Follow the playbook inside the owned worktree. If the plan has to change, say so and
    re-plan.
 5. **Verify.** Check the result against "done" with evidence. Say plainly what was not verified.
@@ -60,17 +61,19 @@ These override poteto-mode's Autonomy section ("Just do it") and its Never Block
 
 The user approves the plan. What needs approval after that depends on the kind of change.
 
-**Shape changes need the user's approval, named in the plan.** A change alters the shape of the project
-when it:
+**The plan is the approval.** The plan states the behaviour each task delivers. It also names any new
+dependency, database change, or change to CI or the agent workflow, so the user approves those there.
 
-- changes the architecture, an accepted decision record (ADR) or the project's constitution;
-- adds, removes or replaces a dependency, service, framework or tool;
-- changes the database schema, sign-in, permissions or security settings;
-- changes CI, hooks, the release process or the agent workflow itself;
-- reaches across much of the codebase at once, such as a broad refactor or migration.
+**Leaving the plan needs approval.** Stop and ask before any change the plan did not cover, such as a fix
+that changes how a feature works, behaviour nobody approved, or work beyond the plan's scope. The
+question says exactly:
 
-List each shape change in the plan so the user approves it there. If the work turns up one the plan did
-not name, stop and ask.
+- what the change is;
+- which behaviour falls outside the approved plan, and why it is needed;
+- what happens if the user says no.
+
+Carry on with the tasks the question does not touch. A fix that restores the approved behaviour is not
+a change of plan.
 
 **Approved plan work lands on its own.** When every check below passes, push the branch, open the PR and
 merge it with the project's merge method, without asking again. The project's `integration_mode` decides
@@ -128,6 +131,10 @@ Claude orchestrates. It plans, writes the briefs, runs what the Codex sandbox ca
 browsers), checks the running app, and commits after review. Codex implements each task of a plan. This
 replaces the feature playbook's Claude code-writing subagent. Mechanical work goes to scripts and cheap
 tooling. Models are for judgment. Claude model choice per role comes from `~/.claude/pstack-models.md`.
+
+Each implementation task gets a Memory Seed Task Packet. Run `memory-seed task-packet from-plan` on the
+approved plan for one dispatch per task, then `memory-seed task-packet render` for the packet file and
+its spawn prompt. The packet is the brief. Add whatever below it does not already carry.
 
 Every delegate brief carries:
 
