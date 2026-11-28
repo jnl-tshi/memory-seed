@@ -58,15 +58,45 @@ pstack's checklist goes in `.audit/<task-slug>.todo.md`. The project must git-ig
 
 These override poteto-mode's Autonomy section ("Just do it") and its Never Block on the Human principle.
 
-- Reversible work inside the owned worktree goes ahead without asking.
-- Ask first, and wait for a clear yes, before you merge, push, release, publish, send a message, delete
-  data, install a dependency, download a file, or turn a CI workflow back on.
-- Approval of a plan never covers the merge. Merge only on the user's say-so.
-- A partial approval stays partial. "Approve but don't push yet" means commit and stop.
-- Messages to other people are drafts. The user edits and sends them. Update an existing draft in place
-  instead of creating a second one.
-- Before you delete anything, say what will go and what the risk is. Never delete an unmerged commit.
-- Releases go one step at a time on the user's word. Stop before publishing a package.
+The user approves the plan. What needs approval after that depends on the kind of change.
+
+**Shape changes need the user's approval, named in the plan.** A change alters the shape of the project
+when it:
+
+- changes the architecture, an accepted decision record (ADR) or the project's constitution;
+- adds, removes or replaces a dependency, service, framework or tool;
+- changes the database schema, sign-in, permissions or security settings;
+- changes CI, hooks, the release process or the agent workflow itself;
+- reaches across much of the codebase at once, such as a broad refactor or migration.
+
+List each shape change in the plan so the user approves it there. If the work turns up one the plan did
+not name, stop and ask.
+
+**Approved plan work lands on its own.** When every check below passes, push the branch, open the PR and
+merge it with the project's merge method, without asking again. The project's `integration_mode` decides
+the route. `local-merge` merges locally and never pushes.
+
+- Each task was reviewed by the other model and has no open Critical or Important finding.
+- The whole-branch review is clean.
+- Lint, type checks, unit tests and acceptance tests pass.
+- Front-end work has its screenshot reports.
+
+If a check fails and the fix loop cannot clear it, stop and report. Never merge on a red or missing check.
+
+**Supervised mode.** When the user asks to approve each step, or gives a partial approval ("approve but
+don't push yet"), ask before every push and merge for that task. A partial approval stays partial.
+
+**Always ask first, whatever the plan says**, before you:
+
+- delete data, or anything that holds unmerged work;
+- force-push, or deploy to a live environment;
+- release or publish a package (releases go one step at a time, and stop before publishing);
+- send a message to anyone (messages are drafts the user edits and sends; update an existing draft in
+  place instead of making a second one);
+- install a dependency or download a file the plan did not name;
+- turn a cloud CI workflow back on.
+
+Before you delete anything, say what will go and what the risk is. Never delete an unmerged commit.
 
 When a decision belongs to the user (an approval, a choice between approaches, a missing detail), ask
 it as soon as you find it. Number the questions, put your recommendation first, and say what changes
@@ -118,8 +148,9 @@ Every delegate brief carries:
 
 ## Review
 
-- Every task of a multi-task plan gets a read-only review from the other model than the one that
-  implemented it. A one-task change gets a single review.
+- The reviewer is always the other model. Codex implements and Claude reviews. When Claude writes the
+  change, Codex reviews it. The point is two different models checking each other.
+- Every task of a multi-task plan gets a read-only review. A one-task change gets a single review.
 - The reviewer reads the brief, the report and a saved diff file. It changes nothing and runs no tests.
   It returns pass or fail for each requirement, and quality findings marked Critical, Important or Minor.
 - Fix one finding (or a named set) per round. Then re-review only the fix diff, against only the open
@@ -131,6 +162,9 @@ Every delegate brief carries:
 
 ## Verification
 
+- Run CI locally first, with the project's local check script or the same commands the cloud workflow
+  runs. Use cloud CI only for a check that cannot run on this machine. Say in the PR which checks ran
+  where. When cloud CI also runs, its failure blocks the merge.
 - Do not build on a known error. Fix it first, then carry on.
 - Every interface has dark and light mode, with a toggle that follows the system by default.
 - Front-end checks use Playwright with screenshots, plus a failure report and a first-success report.
