@@ -49,8 +49,8 @@ rewrites a step that playbook changes.
 2. **Align.** Agree the goal, scope and what "done" means. Ask every blocking question up front.
 3. **Plan.** Match a pstack playbook and copy its steps into the task list. Write a multi-task plan from
    `plan-template.md` (next to this file). It carries Memory Seed's plan-dispatch block. Get the user's
-   approval (see Approval gates). Record the approval as a session decision and commit that entry to the
-   base branch as a log-only commit, so packets can pin it. Then put its reference in the plan.
+   approval (see Approval gates). Record the approval in a session entry as a record labelled
+   `Decision`, because packets can pin only Decision records. Then put its reference in the plan.
 4. **Implement.** Follow the playbook inside the owned worktree. If the plan has to change, say so and
    re-plan.
 5. **Verify.** Check the result against "done" with evidence. Say plainly what was not verified.
@@ -145,16 +145,20 @@ tooling. Models are for judgment. Claude model choice per role comes from `~/.cl
 
 Each task of an approved plan gets a Memory Seed Task Packet. Run `memory-seed task-packet from-plan`
 for one dispatch per task, then `memory-seed task-packet render --handoff implementation` with a binding
-file for the worker's worktree. The packet replaces Memory Seed orientation for the worker, so it reads
-far less than a worker that orients itself.
+file for the worker's worktree. The packet is self-contained, so the worker skips Memory Seed
+orientation. It is larger than a hand-written kickoff (about 4,500 tokens against about 500 in slice B),
+and a Codex task's cost is mostly its turns (slice B runs used 0.5 to 5 million input tokens each). A
+packet pays off only if its pinned evidence saves the worker exploratory reads. Measure that per task.
 
 The kickoff has four parts, in this order:
 
 1. `Read <path>/worker.md before anything else.` The path is the installed poteto-mode folder. Find it
    with a glob. Do not hard-code the plugin version.
 2. `This kickoff explicitly overrides worker.md where the two differ: the Task Packet below is your
-   brief, its preflight runs before any other action, its Return section is your report format, and you
-   open no PR.` (worker.md lets a kickoff override it only when it says so in so many words.)
+   brief, its preflight runs before any other action, its Return section is your report format, you open
+   no PR, and anything outside its scope or acceptance stops with NEEDS_CONTEXT instead of a choice you
+   report afterwards.` (worker.md lets a kickoff override it only when it says so in so many words. Its
+   "make any choice you can undo" rule would otherwise let a worker build unapproved behaviour.)
 3. The rendered packet prompt.
 4. What the packet lacks: the protected paths, no dependency installs or downloads, no subagents of its
    own, the failing test first with its output kept, the report file under `.audit/<plan>/`, and a reply

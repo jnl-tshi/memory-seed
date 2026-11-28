@@ -7,9 +7,9 @@ one Task Dispatch per task.
 
 Order of work:
 1. Fill in everything except `approval_reference`, and show the plan to the user.
-2. When the user approves, append a session entry whose decision records the approval, and commit it
-   to the base branch as a log-only commit. Render can only pin a decision it can find there (a decision
-   on an unmerged branch was not found in testing).
+2. When the user approves, append a session entry that records the approval as a record labelled
+   `Decision` (`#### D1 - Decision: ...`). Render can pin only Decision records: a Documentation record
+   fails with `missing_required`. An entry on the task branch is fine.
 3. Put that decision's reference (`mse_<id>:dN`) in `approval_reference`.
 4. Run `memory-seed task-packet from-plan --plan <this file>`, then `task-packet render` for each task.
 
