@@ -36,8 +36,10 @@ On Codex, read poteto-mode's `references/codex-tools.md` for tool names.
 | Prose | pstack | `unslop`, plus `technical-writing` for docs, commits and PR text |
 
 Memory Seed replaces these pstack playbooks. Do not run them: `session-pickup`, `worktree-cleanup`,
-`opening-a-pr`, `shipping`. Do not create delegate worktrees with the Agent tool's
-`isolation: "worktree"`. Make them through Memory Seed, named with the agent type.
+`shipping`. The playbook `~/.agents/playbooks/jnl-feature.md` changes pstack's feature, bug-fix and
+opening-a-pr steps to use Memory Seed worktrees, Task Packets, Codex workers and Memory Seed landing.
+Run poteto-mode's `scripts/check-playbooks.mjs` after every pstack upgrade. It fails when an upgrade
+rewrites a step that playbook changes.
 
 ## How a task runs
 
@@ -45,15 +47,22 @@ Memory Seed replaces these pstack playbooks. Do not run them: `session-pickup`, 
    a "why" question or describe current state. Check ground truth (the repo, the mailbox, the live
    service) before you list something as open.
 2. **Align.** Agree the goal, scope and what "done" means. Ask every blocking question up front.
-3. **Plan.** Match a pstack playbook and copy its steps into the task list. A multi-task plan ends with
-   Memory Seed's `memory-seed/plan-dispatch` JSON block (see `design_discovery.md`), one objective per
-   task. Get the user's approval of the plan (see Approval gates).
+3. **Plan.** Match a pstack playbook and copy its steps into the task list. Write a multi-task plan from
+   `plan-template.md` (next to this file). It carries Memory Seed's plan-dispatch block. Get the user's
+   approval (see Approval gates). Record the approval as a session decision and commit that entry to the
+   base branch as a log-only commit, so packets can pin it. Then put its reference in the plan.
 4. **Implement.** Follow the playbook inside the owned worktree. If the plan has to change, say so and
    re-plan.
 5. **Verify.** Check the result against "done" with evidence. Say plainly what was not verified.
 6. **Land.** Follow the Memory Seed Branch Finish Contract.
 
-pstack's checklist goes in `.audit/<task-slug>.todo.md`. The project must git-ignore `.audit/`.
+Each record has one home:
+
+- `.audit/<plan>/` is scratch for one run: pstack's checklist, worker reports, reviews and the decision
+  trail. The project must git-ignore `.audit/`.
+- Memory Seed session entries are the durable record. Write one when a task finishes and one at landing.
+  This also keeps the session-log hook quiet.
+- Run `show-me-your-work` only on unattended runs.
 
 ## Approval gates
 
@@ -121,8 +130,10 @@ These override `worker.md` and the pstack playbooks.
 
 - A commit subject is a plain sentence that says what changed. No `type(scope):` prefix.
 - End each commit with the project's trailers (for example `Memory-Entry:`) and the co-author line.
-- A PR title is a plain sentence. Use the merge method the project's `AGENTS.md` names. Never squash
-  unless it says to.
+- A PR title is a plain sentence. The body keeps pstack's headings (Why, What changed, Scope, Tradeoffs,
+  Blast Radius, Verification) and says which checks ran locally.
+- Open and land PRs through Memory Seed (`session open-pr`, `session integrate`). Use a raw `gh pr merge`
+  only when the project's `AGENTS.md` names it, with its merge method. Never squash unless it says to.
 - On a fork, pass `--repo <owner>/<repo>` to every `gh` command, and never touch the upstream.
 
 ## Delegation
@@ -132,26 +143,34 @@ browsers), checks the running app, and commits after review. Codex implements ea
 replaces the feature playbook's Claude code-writing subagent. Mechanical work goes to scripts and cheap
 tooling. Models are for judgment. Claude model choice per role comes from `~/.claude/pstack-models.md`.
 
-Each implementation task gets a Memory Seed Task Packet. Run `memory-seed task-packet from-plan` on the
-approved plan for one dispatch per task, then `memory-seed task-packet render` for the packet file and
-its spawn prompt. The packet is the brief. Add whatever below it does not already carry.
+Each task of an approved plan gets a Memory Seed Task Packet. Run `memory-seed task-packet from-plan`
+for one dispatch per task, then `memory-seed task-packet render --handoff implementation` with a binding
+file for the worker's worktree. The packet replaces Memory Seed orientation for the worker, so it reads
+far less than a worker that orients itself.
 
-Every delegate brief carries:
+The kickoff has four parts, in this order:
 
-- A first line telling the delegate to read the installed poteto-mode `worker.md`. Find its path with a
-  glob. Do not hard-code the plugin version.
-- The Memory Seed safety envelope: `base_sha`, `working_branch` and `expected_pwd` (stop and report
-  BLOCKED if they do not match), the preflight `memory-seed worktree guard --agent <agent> --write-intent`,
-  allowed files, forbidden files and the baseline checks.
-- The protected paths by name. No dependency installs and no downloads.
-- No git writes: no add, commit, push, merge, rebase, stash, branch or worktree commands. The
-  orchestrator commits after review.
-- No subagents of its own.
-- If the sandbox refuses a write, stop and report the exact error. Do not try another route.
-- For a fix: write the failing test first, keep its failing output, then make it pass. Report both.
-- A return of status (DONE, DONE_WITH_CONCERNS, BLOCKED or NEEDS_CONTEXT), files changed, a one-line
-  test summary, concerns and what is unverified, in under 15 lines. Full detail goes in a report file
-  under `.audit/<plan>/`.
+1. `Read <path>/worker.md before anything else.` The path is the installed poteto-mode folder. Find it
+   with a glob. Do not hard-code the plugin version.
+2. `This kickoff explicitly overrides worker.md where the two differ: the Task Packet below is your
+   brief, its preflight runs before any other action, its Return section is your report format, and you
+   open no PR.` (worker.md lets a kickoff override it only when it says so in so many words.)
+3. The rendered packet prompt.
+4. What the packet lacks: the protected paths, no dependency installs or downloads, no subagents of its
+   own, the failing test first with its output kept, the report file under `.audit/<plan>/`, and a reply
+   under 15 lines.
+
+Git writes follow the packet. The worker commits only on its own branch and never merges, pushes or
+cleans up. If its sandbox cannot write git objects, it stops and reports the exact error, and the
+orchestrator commits. A worker never tries another route around a refused write.
+
+Dispatch Codex with `codex exec -C <worktree> -s workspace-write -m <model>`, and set its effort for
+each task. The orchestrator runs the checks the Codex sandbox cannot, such as the database and the
+browser.
+
+A one-task or mechanical change gets no packet. Its brief starts `Read
+.memory-seed/skills/subagent_orientation.md first and follow it.`, then gives the goal, the files, the
+check and parts 1, 2 and 4 of the kickoff above.
 
 ## Review
 
@@ -163,7 +182,12 @@ Every delegate brief carries:
 - Fix one finding (or a named set) per round. Then re-review only the fix diff, against only the open
   findings: ADDRESSED or NOT ADDRESSED, plus any new Critical or Important break.
 - After three fix rounds on one task, stop. Bring the user a plain summary with a recommendation.
-- Before landing, run `thermo-nuclear-review` on the whole branch as the Memory Seed Fan-Out validator.
+- This per-task loop is the external review loop Memory Seed allows (as with superpowers). Do not add the
+  packet's own two-round reviewer on top of it.
+- Before landing, run `thermo-nuclear-review` on the whole branch as the Memory Seed Fan-Out validator,
+  with Memory Seed's two rounds. This replaces pstack's per-PR verifier.
+- Use `arena` only for a task the plan marks as having several valid designs, and `interrogate` only
+  when the user or a reviewer contests the design.
 - Fix the cause. Never loosen a checker or a test to make it pass.
 - Keep briefs, reports and reviews under `.audit/<plan>/`, so the work survives a context reset.
 
