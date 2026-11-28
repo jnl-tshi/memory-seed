@@ -426,6 +426,66 @@ class RetrievalProfileTests(unittest.TestCase):
         }
         self.assertTrue(validate_evidence_pack(resolve_retrieval_spec(spec, root), root)["valid"])
 
+    def test_pin_resolves_a_documentation_record(self):
+        # A documented finding can be the reason a decision was made, so a pin may
+        # name a Documentation record by its :dN identity, not only a Decision.
+        root = self.make_project()
+        self.write_entry(
+            root,
+            "mse_entry0002",
+            "#### D1 - Documentation: Field survey of report delivery\n\n"
+            "- D: Banks open reports from the email link within a day.\n"
+            "- R: Measured from the delivery log.\n\n"
+            "#### D2 - Decision: Keep email links as the main route\n\n"
+            "- D: Reports stay reachable from the email link.\n"
+            "- R: The survey in D1.\n",
+            filename="2026-08-02.md",
+        )
+        spec = {
+            "schema": "memory-seed/retrieval-spec",
+            "version": 2,
+            "required": {"constitution": True, "related_decisions": {"depth": 1}, "evidence": {"mode": "latest"}},
+            "selectors": {"pinned": [{"kind": "decision", "id": "mse_entry0002:d1", "reason": "survey"}]},
+        }
+        pack = resolve_retrieval_spec(spec, root)
+        pinned = [item for item in pack["evidence"] if "selectors.pinned" in item["selected_by"]]
+        self.assertEqual([item["id"] for item in pinned], ["mse_entry0002:d1"])
+        fetch = pinned[0]["fetch"]
+        lines = (root / fetch["path"]).read_text(encoding="utf-8").splitlines()
+        fetched = "\n".join(lines[fetch["line_start"] - 1 : fetch["line_end"]])
+        self.assertIn("Documentation: Field survey of report delivery", fetched)
+        self.assertNotIn("Keep email links", fetched)
+        self.assertTrue(validate_evidence_pack(pack, root)["valid"])
+
+    def test_pin_resolves_an_entry_whose_only_record_is_documentation(self):
+        root = self.make_project()
+        self.write_entry(
+            root,
+            "mse_entry0003",
+            "#### D1 - Documentation: Delivery log reviewed\n\n"
+            "- D: Every bank opened its report within a day.\n"
+            "- R: Read from the delivery log.\n",
+            filename="2026-08-03.md",
+        )
+        spec = {
+            "schema": "memory-seed/retrieval-spec",
+            "version": 2,
+            "required": {"constitution": True, "related_decisions": {"depth": 1}, "evidence": {"mode": "latest"}},
+            "selectors": {"pinned": [{"kind": "decision", "id": "mse_entry0003:d1", "reason": "log"}]},
+        }
+        pack = resolve_retrieval_spec(spec, root)
+        self.assertIn("mse_entry0003:d1", [item["id"] for item in pack["evidence"]])
+        self.assertTrue(validate_evidence_pack(pack, root)["valid"])
+
+        # The same record without the pin is not decision evidence.
+        unpinned = copy.deepcopy(pack)
+        item = next(entry for entry in unpinned["evidence"] if entry["id"] == "mse_entry0003:d1")
+        item["selected_by"] = ["required.related_decisions"]
+        unpinned["fingerprint"] = _evidence_pack_fingerprint(unpinned)
+        with self.assertRaises(RetrievalSpecResolutionError) as unpinned_error:
+            validate_evidence_pack(unpinned, root)
+        self.assertEqual(unpinned_error.exception.code, "invalid_pack")
+
     def test_v2_rejects_non_entry_typed_decision_ids(self):
         spec = {
             "schema": "memory-seed/retrieval-spec",

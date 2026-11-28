@@ -748,10 +748,16 @@ def _decision_candidates(
     graph_distance: int,
     ordinals: set[str] | None = None,
     canonical_ids: bool = False,
+    record_kinds: frozenset[str] = frozenset({"decision"}),
 ) -> list[_RetrievalCandidate]:
-    from .core import entry_body_decisions
+    from .core import entry_body_records
 
-    decisions = entry_body_decisions(chunk.text)
+    # Graph expansion keeps to Decision records. An exact pin may also name a
+    # Documentation record, because a documented finding can be why a decision
+    # was made; both share the entry's `:dN` identity space.
+    decisions = [
+        record for record in entry_body_records(chunk.text) if record.kind in record_kinds
+    ]
     if not decisions:
         return []
     path_lines = source_lines.get(chunk.source_path)
@@ -923,6 +929,7 @@ def _pinned_decision_candidate(
         graph_distance=0,
         ordinals={ordinal},
         canonical_ids=True,
+        record_kinds=frozenset({"decision", "documentation"}),
     )
     if not candidates:
         return None
@@ -2881,8 +2888,14 @@ def validate_evidence_pack(
                 )
                 session_chunks = load_corpus(root, granularity="entry")
             line_range = tuple(item.get("line_range", ()))
-            from .core import entry_body_decisions
+            from .core import entry_body_records
 
+            # Only an exact pin may carry a Documentation record.
+            record_kinds = (
+                frozenset({"decision", "documentation"})
+                if "selectors.pinned" in item.get("selected_by", ())
+                else frozenset({"decision"})
+            )
             expected_ids: set[str] = set()
             for chunk in session_chunks:
                 if (
@@ -2898,8 +2911,13 @@ def validate_evidence_pack(
                     selected_by=set(),
                     reasons=set(),
                     graph_distance=0,
+                    record_kinds=record_kinds,
                 )
-                ordinals = entry_body_decisions(chunk.text)
+                ordinals = [
+                    record
+                    for record in entry_body_records(chunk.text)
+                    if record.kind in record_kinds
+                ]
                 for candidate in candidates_for_chunk:
                     if candidate.line_range != line_range:
                         continue
