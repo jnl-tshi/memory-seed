@@ -4,6 +4,22 @@ All notable changes to Memory Seed are summarized here.
 
 ## Unreleased
 
+## 2.25.1 - 2026-11-30
+
+### Changed
+
+- [2026-11-28] **Task Packets can pin Documentation records as evidence.**
+  - An exact pin (`selectors.pinned`) to a `Documentation` record now resolves and validates, as a
+    `Decision` record already did. A documented finding can be the reason a decision was made.
+  - Graph expansion through links still selects `Decision` records only, and a `Documentation`
+    record is accepted only where an exact pin selected it.
+
+### Fixed
+
+- [2026-11-26] **A stale-ADR check no longer flags a decision from the same entry as later.**
+  - Decisions in one session entry share a timestamp, so the ref string used to break the tie and
+    report a supporting `d2` as newer than its head `d1`. Only entry timestamps are compared now.
+
 ## 2.25.0 - 2026-11-09
 
 ### Added
