@@ -51,7 +51,7 @@ rewrites a step that playbook changes.
    `plan-template.md` (next to this file). It carries Memory Seed's plan-dispatch block. Get the user's
    approval (see Approval gates). Record the approval in a session entry as a `Decision` record, and
    put its reference in the plan. Packets can also pin `Documentation` records as evidence, from
-   Memory Seed's main branch at fba08a79 onwards (not yet in a release).
+   Memory Seed 2.25.1 onwards.
 4. **Implement.** Follow the playbook inside the owned worktree. If the plan has to change, say so and
    re-plan.
 5. **Verify.** Check the result against "done" with evidence. Say plainly what was not verified.
