@@ -133,9 +133,12 @@ These override `worker.md` and the pstack playbooks.
 - End each commit with the project's trailers (for example `Memory-Entry:`) and the co-author line.
 - A PR title is a plain sentence. The body keeps pstack's headings (Why, What changed, Scope, Tradeoffs,
   Blast Radius, Verification) and says which checks ran locally.
-- Open and land PRs through Memory Seed (`session open-pr`, `session integrate`). Use a raw `gh pr merge`
-  only when the project's `AGENTS.md` names it, with its merge method. Never squash unless it says to.
-- On a fork, pass `--repo <owner>/<repo>` to every `gh` command, and never touch the upstream.
+- Open and land PRs through Memory Seed (`session open-pr`, `session integrate`). Memory Seed has no
+  command that merges a hosted PR. Use `gh pr merge` only when the project's `AGENTS.md` or
+  `.memory-seed/policy.md` names it, with its merge method, and only for a PR that `session open-pr`
+  opened. Never squash unless it says to.
+- On a fork, pass `--repo <owner>/<repo>` to every `gh` command, and never touch the upstream. Check
+  `gh repo set-default --view` names the fork: `session open-pr` uses `gh`'s default repository.
 
 ## Delegation
 
