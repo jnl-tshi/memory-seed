@@ -5,10 +5,10 @@ for each verdict. **Classification only: this module never removes anything.**
 
 The design rule that matters: *never assume merge status implies a clean
 worktree*. A branch being merged says nothing about whether its worktree holds
-uncommitted work, and this repo lives on OneDrive, where a locked `.git/index`
-mid-operation is routine rather than exceptional. So a worktree is `removable`
-only when **every** safety question answers yes at once, and anything unknown
-degrades to a state that refuses removal rather than one that permits it.
+uncommitted work, and on Windows (worse in a OneDrive-synced folder) a locked
+`.git/index` mid-operation is routine rather than exceptional. So a worktree is
+`removable` only when **every** safety question answers yes at once, and
+anything unknown degrades to a state that refuses removal rather than one that permits it.
 
 Branch deletion is deliberately out of scope: a worktree and its branch are
 independent lifecycle objects, and conflating them is how "clean up my
