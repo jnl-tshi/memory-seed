@@ -47,8 +47,9 @@ packages = ["memory_seed", "memory_trace"]
 memory_trace = "memory-trace/memory_trace"
 
 [tool.pytest.ini_options]
-# Pytest's cacheprovider can hang on shutdown in Windows OneDrive worktrees
-# after tests pass. Keep validation deterministic by disabling repo-local cache.
+# Pytest's cacheprovider can hang on shutdown in Windows worktrees (first seen when
+# this repo lived in a OneDrive-synced folder) after tests pass. Keep validation
+# deterministic by disabling repo-local cache.
 #
 # `-n auto` (pytest-xdist, in the `dev` extra) makes parallel the default: a serial
 # full run takes 23-40 minutes, a parallel one ~5. Pass `-n0` to run serially, e.g.
