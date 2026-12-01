@@ -199,6 +199,36 @@ check and parts 1, 2 and 4 of the kickoff above.
 - Fix the cause. Never loosen a checker or a test to make it pass.
 - Keep briefs, reports and reviews under `.audit/<plan>/`, so the work survives a context reset.
 
+## ADRs
+
+An ADR records a significant decision that is hard to reverse. The session that proposes an ADR change
+never accepts it. Another model reviews it, and the user sees every outcome but acts only on a block.
+
+1. **Check the idea with the user.** If the decision comes from the user's own words (a direct
+   instruction, or an answer to a question), go on. Otherwise ask one plain question about the idea
+   behind it, for example "Should a client be able to have several banks, as long as their shares total
+   100% or less?", before proposing anything.
+2. **Propose only.** Write the session entry and let Memory Seed append the proposed promotion or
+   revision. Never accept an ADR change you proposed, and never use the Memory Seed ADR skill's question
+   about accepting now; this step replaces it.
+3. **Independent review.** Start a fresh Codex process with `adr-review-brief.md` (next to this file):
+   `codex exec -C <project> -s read-only -m gpt-6.2-astra -c model_reasoning_effort="high"
+   -o .audit/adr-review/<date>-<topic>.md -` with the filled brief on stdin. Codex is the other model and
+   starts with none of this session's reasoning. If Codex cannot run, use a fresh Claude Opus session at
+   high effort and say so.
+4. **Act on the verdict exactly as written.** The reviewer changes no file; its final reply, saved by
+   `-o`, is the verdict. The proposing session then only does the clerical work: on `ACCEPT`, it records the acceptance in
+   a session entry that quotes the verdict file and the reviewer's run, then appends the transition; on
+   `BLOCK` or `REJECT`, it changes nothing and brings the user the reviewer's reasons in plain words, with
+   a recommendation. Never rewrite a proposal to get it past the reviewer.
+5. **Tell the user.** After an acceptance, send a short note: which ADR, what it now says, why, and who
+   reviewed it. Every fifth acceptance by a reviewer, show the user the full text of the latest one as a
+   spot check.
+
+A business rule (what the product does for its users, such as who confirms a visit or who is alerted)
+needs a named source: the user's own words or a meeting outcome. A business-rule ADR without one is a
+block, and the question goes to the user, or to the stakeholders where it is theirs to answer.
+
 ## Verification
 
 - Run CI locally first, with the project's local check script or the same commands the cloud workflow
