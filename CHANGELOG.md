@@ -4,6 +4,13 @@ All notable changes to Memory Seed are summarized here.
 
 ## Unreleased
 
+### Added
+
+- [2026-12-02] **ADRs can be retitled or superseded by a repository document.**
+  - `adr retitle` appends a title-change event while preserving the ADR ID and decision lineage.
+  - `adr transition --status superseded --replacement-ref <path[#anchor]>` moves authority to an
+    existing repository path as an alternative to `--replacement-adr`.
+
 ## 2.25.1 - 2026-11-30
 
 ### Changed

@@ -217,12 +217,16 @@ cannot become authoritative before its source session decision exists.
 
 Branch-local ADRs reconcile structurally: identical events deduplicate; independent events merge
 chronologically; divergent content under one event ID conflicts; competing acceptances conflict; and Current
-view regenerates after fusion. Historical session files remain unchanged.
+view regenerates after fusion. An `adr-retitled` event changes the current title without changing the stable
+ADR ID. A branch retitle merges with an unchanged base, while two branches that retitle the same current
+title conflict. A supersession can name either another ADR or a repository-relative `path#anchor` authority
+target. Historical session files remain unchanged.
 
 ## Public interfaces
 
-CLI operations: `adr promote`, `adr revise`, `adr transition`, `adr reviewed`, `adr list`, `adr show`, and
-`adr check`.
+CLI operations: `adr promote`, `adr revise`, `adr retitle`, `adr transition`, `adr reviewed`, `adr list`,
+`adr show`, and `adr check`. `adr transition --status superseded` requires exactly one of
+`--replacement-adr` or `--replacement-ref`; an external replacement path must exist in the repository.
 
 Read-only MCP tools: `memory_adrs_list`, `memory_adr_show`, `memory_adr_review`, and `memory_adrs_check`.
 
