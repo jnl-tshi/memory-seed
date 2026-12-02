@@ -40,13 +40,13 @@ LINK_ASSERTION_RE = re.compile(
 # membership, which is what triggers the MCP review gate); soft attachment costs nothing.
 EVENT_TYPES = {
     "revision-proposed", "revision-accepted", "revision-rejected",
-    "reviewed-no-change", "adr-superseded", "context-added",
+    "reviewed-no-change", "adr-superseded", "adr-retitled", "context-added",
 }
 EVENT_RE = re.compile(
     r"^### (?P<kind>revision-proposed|revision-accepted|revision-rejected|"
-    r"reviewed-no-change|adr-superseded|context-added) - (?P<timestamp>[^\n]+)\n"
+    r"reviewed-no-change|adr-superseded|adr-retitled|context-added) - (?P<timestamp>[^\n]+)\n"
     r"(?P<body>.*?)(?=^### (?:revision-proposed|revision-accepted|revision-rejected|"
-    r"reviewed-no-change|adr-superseded|context-added) - |\Z)", re.MULTILINE | re.DOTALL,
+    r"reviewed-no-change|adr-superseded|adr-retitled|context-added) - |\Z)", re.MULTILINE | re.DOTALL,
 )
 JSON_RE = re.compile(r"```json\s*\n(?P<json>.*?)\n```", re.DOTALL)
 # Any `### <lowercase-kind> - <stamp>` heading is an event heading. Current-view sections
@@ -113,6 +113,9 @@ class AdrEvent:
     impact_provenance: str = "preserved"
     impact_evidence: tuple[str, ...] = ()
     body_issues: tuple[str, ...] | None = None
+    replacement_ref: str | None = None
+    previous_title: str | None = None
+    title: str | None = None
 
     @property
     def revision_key(self) -> str | None:
@@ -268,6 +271,72 @@ def _v2_body_issues(body: str) -> tuple[str, ...]:
     return tuple(issues)
 
 
+def _title_origin(record: AdrRecord) -> tuple[str, list[str]]:
+    current = record.title
+    issues: list[str] = []
+    for event in reversed(record.events):
+        if event.kind != "adr-retitled":
+            continue
+        previous, changed = event.previous_title or "", event.title or ""
+        if not previous.strip() or not changed.strip():
+            issues.append(f"ADR {record.adr_id} retitle event {event.event_id} has an empty title")
+            continue
+        if previous == changed:
+            issues.append(f"ADR {record.adr_id} retitle event {event.event_id} does not change the title")
+        if changed != current:
+            issues.append(
+                f"ADR {record.adr_id} retitle event {event.event_id} leads to {changed!r}, "
+                f"but the later title is {current!r}"
+            )
+        current = previous
+    return current, issues
+
+
+def _replay_title_events(
+    initial_title: str,
+    events: Sequence[AdrEvent],
+    adr_id: str,
+) -> tuple[str, list[str]]:
+    current = initial_title
+    issues: list[str] = []
+    for event in events:
+        if event.kind != "adr-retitled":
+            continue
+        previous, changed = event.previous_title or "", event.title or ""
+        if previous != current:
+            issues.append(
+                f"ADR {adr_id} has competing retitles: event {event.event_id} expects "
+                f"{previous!r}, but replay title is {current!r}"
+            )
+            continue
+        if not changed.strip() or changed == current:
+            issues.append(f"ADR {adr_id} retitle event {event.event_id} has no new non-empty title")
+            continue
+        current = changed
+    return current, issues
+
+
+def _replacement_ref_issues(value: str, cwd: str | Path) -> list[str]:
+    ref = value.strip()
+    if not ref or ref != value:
+        return ["replacement_ref must be a non-empty repo-relative path[#anchor]"]
+    path_text, separator, anchor = ref.partition("#")
+    if not path_text or (separator and not anchor):
+        return ["replacement_ref must be a repo-relative path with an optional non-empty anchor"]
+    path = Path(path_text)
+    if path.is_absolute() or path.anchor or ".." in path.parts:
+        return ["replacement_ref path must stay inside the repository"]
+    root = resolve_runtime(cwd).workspace_root.resolve()
+    resolved = (root / path).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        return ["replacement_ref path must stay inside the repository"]
+    if not resolved.exists():
+        return [f"replacement_ref path does not exist: {path_text}"]
+    return []
+
+
 def proposal_for(record: AdrRecord, decision_ref: str | None) -> AdrEvent | None:
     if decision_ref is None:
         return None
@@ -339,12 +408,13 @@ def _replay_step(cursor: _Replay, event: AdrEvent, record: AdrRecord, phrase: An
         else:
             cursor.statuses[ref] = "rejected"
     elif event.kind == "adr-superseded":
-        if (cursor.superseded_by or not cursor.authoritative or not event.replacement_adr
-                or not ADR_ID_RE.fullmatch(event.replacement_adr or "")):
+        targets = tuple(item for item in (event.replacement_adr, event.replacement_ref) if item)
+        adr_target_valid = not event.replacement_adr or ADR_ID_RE.fullmatch(event.replacement_adr)
+        if cursor.superseded_by or not cursor.authoritative or len(targets) != 1 or not adr_target_valid:
             report("bad_supersession")
         if event.expected_authoritative_decision != cursor.authoritative:
             report("stale_expected_supersede", expected=event.expected_authoritative_decision)
-        cursor.superseded_by = event.replacement_adr
+        cursor.superseded_by = targets[0] if len(targets) == 1 else None
     return issues
 
 
@@ -372,9 +442,21 @@ def current_proposal(record: AdrRecord) -> AdrEvent | None:
     return proposals[-1] if proposals else None
 
 
+def _event_extensions(event: AdrEvent) -> dict[str, str]:
+    return {
+        key: value
+        for key, value in (
+            ("replacement_ref", event.replacement_ref),
+            ("previous_title", event.previous_title),
+            ("title", event.title),
+        )
+        if value is not None
+    }
+
+
 def event_to_dict(event: AdrEvent) -> dict[str, Any]:
     reason, impact = _canonical_reason(event), _canonical_impact(event)
-    return {
+    result = {
         "kind": event.kind, "event_id": event.event_id, "timestamp": event.timestamp,
         "source": event.source, "decision_ref": event.decision_ref,
         "update_entry_id": event.update_entry_id,
@@ -392,6 +474,8 @@ def event_to_dict(event: AdrEvent) -> dict[str, Any]:
         "founding_source": event.founding_source,
         "founding_quote": event.founding_quote,
     }
+    result.update(_event_extensions(event))
+    return result
 
 
 def render_event(event: AdrEvent, *, schema_version: int = 1) -> str:
@@ -485,6 +569,14 @@ def _first_sentence(text: str, cap: int = 110) -> str:
 
 def render_adr(record: AdrRecord) -> str:
     state, proposal = replay_adr(record), current_proposal(record)
+    external_supersession = next(
+        (
+            event
+            for event in reversed(record.events)
+            if event.kind == "adr-superseded" and event.replacement_ref
+        ),
+        None,
+    )
     authority = f"`{state.authoritative_decision}`" if state.authoritative_decision else "not yet accepted"
     front = ["---", f"format: memory-seed-adr/{record.schema_version}", f"schema_version: {record.schema_version}", f"adr_id: {record.adr_id}", f"title: {_yaml_scalar(record.title)}"]
     if record.topics:
@@ -519,6 +611,11 @@ def render_adr(record: AdrRecord) -> str:
             summary = _first_sentence(pending.decision) if pending else ""
             view.append(f"- `{ref}`" + (f" - {summary}" if summary else ""))
         view.append("")
+    if external_supersession:
+        view.extend([
+            "### Superseded authority", "",
+            f"Authority moves to: `{external_supersession.replacement_ref}`", "",
+        ])
     view.extend(["<!-- memory-seed-derived-current-view:end -->", "", "## Event ledger", "", ""])
     events = "\n\n".join(render_event(event, schema_version=record.schema_version) for event in record.events)
     return "\n".join(front + view) + events + "\n"
@@ -547,13 +644,31 @@ def parse_adr_text(text: str, *, path: Path | None = None) -> AdrRecord:
         bindings = tuple(ConstitutionRef(str(item.get("ref", "")), str(item.get("role", ""))) for item in meta.get("constitution_refs", []) if isinstance(item, Mapping))
         is_v2 = schema_version == 2
         events.append(AdrEvent(
-            match.group("kind"), str(meta.get("event_id", "")), match.group("timestamp").strip(), str(meta.get("source", "")),
-            meta.get("decision_ref"), meta.get("update_entry_id"), meta.get("expected_authoritative_decision"), predecessors,
-            tuple(str(x) for x in meta.get("supporting_decisions", [])), tuple(str(x) for x in meta.get("matched_decisions", [])),
-            _section(body, "Decision"), _section(body, "Why"), _section(body, "Evolution"), _section(body, "Reason"), meta.get("replacement_adr"),
-            bindings, meta.get("founding_source"), str(meta.get("founding_quote", "")),
-            _section(body, "Impact") if is_v2 else "", str(meta.get("impact_provenance", "preserved")),
-            tuple(str(x) for x in meta.get("impact_evidence", [])), _v2_body_issues(body) if is_v2 else (),
+            kind=match.group("kind"),
+            event_id=str(meta.get("event_id", "")),
+            timestamp=match.group("timestamp").strip(),
+            source=str(meta.get("source", "")),
+            decision_ref=meta.get("decision_ref"),
+            update_entry_id=meta.get("update_entry_id"),
+            expected_authoritative_decision=meta.get("expected_authoritative_decision"),
+            predecessors=predecessors,
+            supporting_decisions=tuple(str(x) for x in meta.get("supporting_decisions", [])),
+            matched_decisions=tuple(str(x) for x in meta.get("matched_decisions", [])),
+            decision=_section(body, "Decision"),
+            why=_section(body, "Why"),
+            evolution=_section(body, "Evolution"),
+            reason=_section(body, "Reason"),
+            replacement_adr=meta.get("replacement_adr"),
+            constitution_refs=bindings,
+            founding_source=meta.get("founding_source"),
+            founding_quote=str(meta.get("founding_quote", "")),
+            impact=_section(body, "Impact") if is_v2 else "",
+            impact_provenance=str(meta.get("impact_provenance", "preserved")),
+            impact_evidence=tuple(str(x) for x in meta.get("impact_evidence", [])),
+            body_issues=_v2_body_issues(body) if is_v2 else (),
+            replacement_ref=meta.get("replacement_ref"),
+            previous_title=meta.get("previous_title"),
+            title=meta.get("title"),
         ))
     return AdrRecord(schema_version, required["adr_id"] or "", required["title"] or "", _list(front, "topics"), required["created_at"] or "", required["user_initials"] or "", required["agent_type"] or "", required["source"] or "", events, path, schema_version)
 
@@ -609,7 +724,14 @@ def _migration_lifecycle_text(event: AdrEvent) -> tuple[str, str, str]:
     if event.kind == "reviewed-no-change":
         return f"Retain {ref} as the governing decision.", reason, "The review retained the governing decision; the original impact was not otherwise recorded."
     if event.kind == "adr-superseded":
-        return f"Supersede this ADR with {event.replacement_adr or 'the replacement ADR'}.", reason, f"Authority for this concern moves to {event.replacement_adr or 'the replacement ADR'} while this ledger remains historical evidence."
+        target = event.replacement_adr or event.replacement_ref or "the replacement target"
+        return f"Supersede this ADR with {target}.", reason, f"Authority for this concern moves to {target} while this ledger remains historical evidence."
+    if event.kind == "adr-retitled":
+        return (
+            f"Retitle this ADR from {event.previous_title!r} to {event.title!r}.",
+            reason,
+            "The ADR identifier and decision lineage stay unchanged; only the current display title changes.",
+        )
     if event.kind == "context-added":
         return "Record the supplied decisions as context for this ADR.", reason, "This adds supporting context only; it does not change ADR membership, status, or authority."
     return "", "", ""
@@ -628,8 +750,8 @@ def _is_exact_v2_migration(base: AdrRecord, incoming: AdrRecord) -> bool:
         # All non-prose envelope fields must be literal equality.
         envelope = ("kind", "event_id", "timestamp", "source", "decision_ref", "update_entry_id",
                     "expected_authoritative_decision", "predecessors", "supporting_decisions",
-                    "matched_decisions", "replacement_adr", "constitution_refs", "founding_source",
-                    "founding_quote")
+                    "matched_decisions", "replacement_adr", "replacement_ref", "previous_title",
+                    "title", "constitution_refs", "founding_source", "founding_quote")
         if any(getattr(old, name) != getattr(new, name) for name in envelope):
             return False
         decision, reason, impact = _migration_lifecycle_text(old)
@@ -654,12 +776,21 @@ def reconcile_adr_records(base: AdrRecord, incoming: AdrRecord) -> tuple[AdrReco
         return incoming, []
     issues: list[str] = []
     identity_fields = (
-        "schema_version", "adr_id", "title", "topics", "created_at",
+        "schema_version", "adr_id", "topics", "created_at",
         "user_initials", "agent_type", "source",
     )
     for field_name in identity_fields:
         if getattr(base, field_name) != getattr(incoming, field_name):
             issues.append(f"ADR {base.adr_id} has divergent {field_name}")
+    base_title, base_title_issues = _title_origin(base)
+    incoming_title, incoming_title_issues = _title_origin(incoming)
+    issues.extend(base_title_issues)
+    issues.extend(incoming_title_issues)
+    if base_title != incoming_title:
+        issues.append(
+            f"ADR {base.adr_id} has divergent title history: "
+            f"{base_title!r} versus {incoming_title!r}"
+        )
     events: dict[str, AdrEvent] = {event.event_id: event for event in base.events}
     for event in incoming.events:
         existing = events.get(event.event_id)
@@ -669,11 +800,15 @@ def reconcile_adr_records(base: AdrRecord, incoming: AdrRecord) -> tuple[AdrReco
             events[event.event_id] = event
     if issues:
         return None, issues
+    ordered_events = sorted(events.values(), key=lambda event: (event.timestamp, event.event_id))
+    merged_title, retitle_issues = _replay_title_events(base_title, ordered_events, base.adr_id)
+    issues.extend(retitle_issues)
+    if issues:
+        return None, issues
     merged = AdrRecord(
-        base.schema_version, base.adr_id, base.title, base.topics, base.created_at,
+        base.schema_version, base.adr_id, merged_title, base.topics, base.created_at,
         base.user_initials, base.agent_type, base.source,
-        sorted(events.values(), key=lambda event: (event.timestamp, event.event_id)),
-        base.path,
+        ordered_events, base.path, base.format_version,
     )
     # The rules themselves live in `_replay_step`; this only says them in the reconciler's voice.
     # `revision_key`, not `decision_ref`: a founding revision carries no decision_ref, and keying on
@@ -838,6 +973,8 @@ def validate_adr(record: AdrRecord, cwd: str | Path = ".", *, pending_decisions:
         issues.append("adr_id must match adr_<lowercase-slug>")
     if not record.title.strip() or not record.user_initials.strip() or not record.agent_type.strip():
         issues.append("ADR title and creation attribution must be non-empty")
+    _original_title, title_issues = _title_origin(record)
+    issues.extend(title_issues)
     created_at = _parse_adr_timestamp(record.created_at)
     if created_at is None:
         issues.append("created_at must be an ISO-8601 timestamp")
@@ -896,6 +1033,10 @@ def validate_adr(record: AdrRecord, cwd: str | Path = ".", *, pending_decisions:
         ids.add(event.event_id)
         if event.source not in ALLOWED_SOURCES:
             issues.append(f"{label} source must be write-time or derived")
+        if event.kind != "adr-superseded" and (event.replacement_adr or event.replacement_ref):
+            issues.append(f"{label} cannot carry a replacement target")
+        if event.kind != "adr-retitled" and (event.previous_title or event.title):
+            issues.append(f"{label} cannot carry retitle fields")
         event_timestamp = _parse_adr_timestamp(event.timestamp)
         if event_timestamp is None:
             issues.append(f"{label} timestamp must be ISO-8601")
@@ -963,6 +1104,31 @@ def validate_adr(record: AdrRecord, cwd: str | Path = ".", *, pending_decisions:
                     issues.append(f"{label} matched decision {matched} is not in ADR lineage")
         elif event.kind == "adr-superseded":
             issues.extend(_replay_step(cursor, event, record, phrase))
+            if event.replacement_ref:
+                if not event.reason.strip():
+                    issues.append(f"{label} with replacement_ref requires a Reason")
+                issues.extend(
+                    f"{label} {issue}" for issue in _replacement_ref_issues(event.replacement_ref, cwd)
+                )
+        elif event.kind == "adr-retitled":
+            if not (event.previous_title or "").strip() or not (event.title or "").strip():
+                issues.append(f"{label} requires previous_title and title")
+            if event.previous_title == event.title:
+                issues.append(f"{label} must change the title")
+            if not _canonical_reason(event).strip():
+                issues.append(f"{label} requires a Reason")
+            if not event.update_entry_id:
+                issues.append(f"{label} requires update_entry_id")
+            if (
+                event.decision_ref
+                or event.expected_authoritative_decision
+                or event.predecessors
+                or event.supporting_decisions
+                or event.matched_decisions
+                or event.founding_source
+                or event.constitution_refs
+            ):
+                issues.append(f"{label} cannot carry decision lineage or constitution bindings")
     if record.events[0].kind != "revision-proposed":
         issues.append("the first ADR event must be revision-proposed")
     return issues
@@ -979,7 +1145,7 @@ def record_digest(record: AdrRecord) -> str:
     # Schema-v1 receipts were published before canonical fields/provenance existed. Keep their
     # byte-level digest payload stable so merely learning to read v2 does not stale old receipts.
     def legacy_event(item: AdrEvent) -> dict[str, Any]:
-        return {
+        result = {
             "kind": item.kind, "event_id": item.event_id, "timestamp": item.timestamp,
             "source": item.source, "decision_ref": item.decision_ref,
             "update_entry_id": item.update_entry_id,
@@ -992,6 +1158,8 @@ def record_digest(record: AdrRecord) -> str:
             "constitution_refs": [{"ref": r.ref, "role": r.role} for r in item.constitution_refs],
             "founding_source": item.founding_source, "founding_quote": item.founding_quote,
         }
+        result.update(_event_extensions(item))
+        return result
     events = [event_to_dict(item) for item in record.events] if record.schema_version == 2 else [legacy_event(item) for item in record.events]
     payload = {"adr_id": record.adr_id, "title": record.title, "topics": record.topics, "events": events}
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -1288,7 +1456,55 @@ def revise_adr(cwd: str | Path = ".", *, adr_id: str, decision_ref: str, decisio
     return _save(record, cwd, dry_run)
 
 
-def transition_adr(cwd: str | Path = ".", *, adr_id: str, status: str, decision_ref: str | None = None, update_entry_id: str, expected_authoritative_decision: str | None = None, expected_previous_status: str | None = None, source: str, replacement_adr: str | None = None, reason: str = "", timestamp: str | None = None, dry_run: bool = False) -> AdrOperationResult:
+def retitle_adr(cwd: str | Path = ".", *, adr_id: str, title: str, update_entry_id: str, source: str, reason: str = "", timestamp: str | None = None, dry_run: bool = False) -> AdrOperationResult:
+    """Append a title change without changing the ADR's stable identity or decision head."""
+    path = resolve_runtime(cwd).memory_dir / "decisions" / f"{adr_id}.md"
+    if not path.exists():
+        return AdrOperationResult(False, path, adr_id, issues=("ADR does not exist",))
+    record, existing_issues = load_adr_for_write(path, cwd)
+    if record is None:
+        return AdrOperationResult(False, path, adr_id, issues=existing_issues)
+    new_title = title.strip()
+    if not new_title:
+        return AdrOperationResult(False, path, adr_id, issues=("ADR title must be non-empty",))
+    if new_title == record.title:
+        return AdrOperationResult(False, path, adr_id, issues=("new ADR title matches the current title",))
+    stamp = timestamp or _now()
+    reason = reason or f"Retitle this ADR from {record.title!r} to {new_title!r}."
+    common = dict(
+        kind="adr-retitled",
+        event_id=_event_id(adr_id, "adr-retitled", record.title, new_title, update_entry_id, stamp),
+        timestamp=stamp,
+        source=source,
+        update_entry_id=update_entry_id,
+        previous_title=record.title,
+        title=new_title,
+        decision=f"Retitle this ADR from {record.title!r} to {new_title!r}.",
+    )
+    if record.schema_version == 2:
+        event = AdrEvent(
+            **common,
+            reason=reason,
+            impact=(
+                "The ADR identifier and decision lineage stay unchanged; only the current "
+                "frontmatter title and heading change."
+            ),
+        )
+    else:
+        event = AdrEvent(
+            **common,
+            why=reason,
+            evolution=(
+                "The ADR identifier and decision lineage stay unchanged; only the current "
+                "frontmatter title and heading change."
+            ),
+        )
+    record.events.append(event)
+    record.title = new_title
+    return _save(record, cwd, dry_run)
+
+
+def transition_adr(cwd: str | Path = ".", *, adr_id: str, status: str, decision_ref: str | None = None, update_entry_id: str, expected_authoritative_decision: str | None = None, expected_previous_status: str | None = None, source: str, replacement_adr: str | None = None, replacement_ref: str | None = None, reason: str = "", timestamp: str | None = None, dry_run: bool = False) -> AdrOperationResult:
     path = resolve_runtime(cwd).memory_dir / "decisions" / f"{adr_id}.md"
     if not path.exists():
         return AdrOperationResult(False, path, adr_id, issues=("ADR does not exist",))
@@ -1304,6 +1520,30 @@ def transition_adr(cwd: str | Path = ".", *, adr_id: str, status: str, decision_
     kind = {"accepted": "revision-accepted", "rejected": "revision-rejected", "superseded": "adr-superseded"}.get(status)
     if not kind:
         return AdrOperationResult(False, path, adr_id, issues=("unsupported ADR status",))
+    if status == "superseded":
+        targets = tuple(item for item in (replacement_adr, replacement_ref) if item)
+        if len(targets) != 1:
+            return AdrOperationResult(
+                False, path, adr_id, record.current_status, record.authoritative_decision,
+                ("superseded requires exactly one of replacement_adr or replacement_ref",),
+            )
+        if replacement_ref:
+            if not reason.strip():
+                return AdrOperationResult(
+                    False, path, adr_id, record.current_status, record.authoritative_decision,
+                    ("replacement_ref supersession requires a reason",),
+                )
+            ref_issues = _replacement_ref_issues(replacement_ref, cwd)
+            if ref_issues:
+                return AdrOperationResult(
+                    False, path, adr_id, record.current_status, record.authoritative_decision,
+                    tuple(ref_issues),
+                )
+    elif replacement_adr or replacement_ref:
+        return AdrOperationResult(
+            False, path, adr_id, record.current_status, record.authoritative_decision,
+            ("replacement targets are valid only for superseded status",),
+        )
     reason = reason or f"Record the {status} transition for this ADR revision."
     if expected_authoritative_decision is None and expected_previous_status == "proposed":
         expected_authoritative_decision = record.authoritative_decision
@@ -1313,22 +1553,23 @@ def transition_adr(cwd: str | Path = ".", *, adr_id: str, status: str, decision_
     if decision_ref and decision_ref.startswith("founding:"):
         founding_source, decision_ref = decision_ref[len("founding:"):], None
     ref = decision_ref or (f"founding:{founding_source}" if founding_source else "the selected revision")
+    replacement_target = replacement_adr or replacement_ref or "the replacement target"
     if record.schema_version == 2:
         decision = (
             f"Accept {ref}." if status == "accepted" else
             f"Reject {ref}." if status == "rejected" else
-            f"Supersede this ADR with {replacement_adr or 'the replacement ADR'}."
+            f"Supersede this ADR with {replacement_target}."
         )
         impact = (
             f"{ref} becomes the authoritative decision; later contrary evidence must create a successor revision."
             if status == "accepted" else
             f"{ref} is not adopted and the current authoritative decision remains unchanged."
             if status == "rejected" else
-            f"Authority for this concern moves to {replacement_adr or 'the replacement ADR'} while this ledger remains historical evidence."
+            f"Authority for this concern moves to {replacement_target} while this ledger remains historical evidence."
         )
-        record.events.append(AdrEvent(kind, _event_id(adr_id, kind, decision_ref or founding_source, update_entry_id, stamp), stamp, source, decision_ref, update_entry_id, expected_authoritative_decision, decision=decision, reason=reason, replacement_adr=replacement_adr, founding_source=founding_source, impact=impact))
+        record.events.append(AdrEvent(kind, _event_id(adr_id, kind, decision_ref or founding_source, replacement_target, update_entry_id, stamp), stamp, source, decision_ref, update_entry_id, expected_authoritative_decision, decision=decision, reason=reason, replacement_adr=replacement_adr, founding_source=founding_source, impact=impact, replacement_ref=replacement_ref))
     else:
-        record.events.append(AdrEvent(kind, _event_id(adr_id, kind, decision_ref or founding_source, update_entry_id, stamp), stamp, source, decision_ref, update_entry_id, expected_authoritative_decision, reason=reason, replacement_adr=replacement_adr, founding_source=founding_source))
+        record.events.append(AdrEvent(kind, _event_id(adr_id, kind, decision_ref or founding_source, replacement_target, update_entry_id, stamp), stamp, source, decision_ref, update_entry_id, expected_authoritative_decision, reason=reason, replacement_adr=replacement_adr, founding_source=founding_source, replacement_ref=replacement_ref))
     return _save(record, cwd, dry_run)
 
 

@@ -1013,6 +1013,14 @@ def main(argv: list[str] | None = None) -> int:
     adr_revise.add_argument("--predecessor", action="append", default=[], help="decision=relation_assertion")
     adr_revise.add_argument("--timestamp", default=None)
     adr_revise.add_argument("--dry-run", action="store_true")
+    adr_retitle = adr_sub.add_parser("retitle", help="append an ADR title change without changing its identity")
+    adr_retitle.add_argument("--adr-id", required=True)
+    adr_retitle.add_argument("--title", required=True)
+    adr_retitle.add_argument("--update-entry-id", required=True)
+    adr_retitle.add_argument("--source", required=True, choices=("write-time", "derived"))
+    adr_retitle.add_argument("--reason", default="")
+    adr_retitle.add_argument("--timestamp", default=None, help="UTC ISO timestamp; default: now")
+    adr_retitle.add_argument("--dry-run", action="store_true")
     adr_transition = adr_sub.add_parser("transition", help="append an expected-state ADR transition")
     adr_transition.add_argument("--adr-id", required=True)
     adr_transition.add_argument("--status", required=True, choices=("accepted", "rejected", "superseded"))
@@ -1022,6 +1030,7 @@ def main(argv: list[str] | None = None) -> int:
     adr_transition.add_argument("--expected-previous-status", default=None, help="legacy status guard")
     adr_transition.add_argument("--source", required=True, choices=("write-time", "derived"))
     adr_transition.add_argument("--replacement-adr", default=None)
+    adr_transition.add_argument("--replacement-ref", default=None, help="repo-relative path[#anchor]")
     adr_transition.add_argument("--reason", default="")
     adr_transition.add_argument("--timestamp", default=None, help="UTC ISO timestamp; default: now")
     adr_transition.add_argument("--dry-run", action="store_true")
@@ -2047,6 +2056,7 @@ def main(argv: list[str] | None = None) -> int:
             promote_decision,
             record_reviewed_no_change,
             revise_adr,
+            retitle_adr,
             transition_adr,
         )
 
@@ -2107,6 +2117,17 @@ def main(argv: list[str] | None = None) -> int:
                 timestamp=args.timestamp,
                 dry_run=args.dry_run,
             )
+        elif args.adr_command == "retitle":
+            result = retitle_adr(
+                cwd,
+                adr_id=args.adr_id,
+                title=args.title,
+                update_entry_id=args.update_entry_id,
+                source=args.source,
+                reason=args.reason,
+                timestamp=args.timestamp,
+                dry_run=args.dry_run,
+            )
         elif args.adr_command == "transition":
             result = transition_adr(
                 cwd,
@@ -2118,6 +2139,7 @@ def main(argv: list[str] | None = None) -> int:
                 expected_previous_status=args.expected_previous_status,
                 source=args.source,
                 replacement_adr=args.replacement_adr,
+                replacement_ref=args.replacement_ref,
                 reason=args.reason,
                 timestamp=args.timestamp,
                 dry_run=args.dry_run,

@@ -255,7 +255,7 @@ graph TD
 | `session prepare-pr\|open-pr\|integrate --branch <branch>` | Run mode-aware integration: local merge/fuse under `local-merge`, or guarded push and pull-request preparation under `pr`; manual merge triggers require live approval. |
 | `branch status [--json]` | Read-only: report current Git branch/worktree posture and warn when distinct feature work should move to a task branch with `--no-ff` integration. |
 | `worktree guard\|status\|home ...` | Enforce agent namespace safety and manage the persistent per-agent home worktree, including claim, overflow, park, release, resume, and status. |
-| `adr promote\|revise\|transition\|reviewed\|show\|list\|check ...` | Maintain append-only ADR ledgers and derived current heads without rewriting decision history. |
+| `adr promote\|revise\|retitle\|transition\|reviewed\|show\|list\|check ...` | Maintain append-only ADR ledgers and derived current heads without rewriting decision history. Retitle an ADR without changing its ID, or supersede it with another ADR or an existing repository path. |
 | `ranking-ab --signal <name> [--query <q> ...] [--json]` | Run a deterministic full-corpus ranking signal comparison off/on; require directional wins and unchanged no-affected-hit controls where defined; fail closed on missing evidence. |
 | `links check\|chain\|graph-diff ...` | Validate session-memory integrity, inspect decision refinement chains, and snapshot/compare the effective lifecycle graph. |
 | `topics list\|check\|suggest\|amend ...` | Inspect and validate the controlled vocabulary, suggest topics from evidence, or append a corrected decision-topic snapshot. |

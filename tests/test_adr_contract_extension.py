@@ -13,15 +13,20 @@ render change here breaks two suites, not one.
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
+import json
 import os
 import shutil
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
+import memory_seed.adr as adr_module
 from memory_seed.adr import (
     frontmatter_issues,
+    event_to_dict,
     unknown_event_kinds,
     reconcile_adr_records,
     replay_adr,
@@ -118,6 +123,307 @@ class PinnedAdrByteCanonicalTests(unittest.TestCase):
             for event in record.events:
                 self.assertEqual(event.constitution_refs, (), path.name)
                 self.assertIsNone(event.founding_source, path.name)
+
+
+class AdrRetitleAndExternalSupersessionTests(ProjectFixture):
+    def run_cli(self, root: Path, arguments: list[str]) -> tuple[int, str, str]:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        previous = Path.cwd()
+        try:
+            os.chdir(root)
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = cli_main(arguments)
+        finally:
+            os.chdir(previous)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def _accepted(self, root: Path, adr_id: str = "adr_retitle") -> Path:
+        promoted = promote_decision(
+            root,
+            adr_id=adr_id,
+            source_entry_id="mse_extension0000001",
+            source_decision="d1",
+            title="One financing bank per client in the MVP",
+            topics=(),
+            user_initials="JNL",
+            agent_type="codex",
+            source="write-time",
+            decision="Use one financing bank.",
+            reason="The MVP began with one bank.",
+            impact="The ADR governs financing-bank selection.",
+            timestamp="2026-12-02T10:00:00Z",
+        )
+        self.assertTrue(promoted.ok, promoted.issues)
+        accepted = transition_adr(
+            root,
+            adr_id=adr_id,
+            status="accepted",
+            update_entry_id="mse_extension0000001",
+            source="write-time",
+            reason="Accept the founding decision.",
+            timestamp="2026-12-02T10:01:00Z",
+        )
+        self.assertTrue(accepted.ok, accepted.issues)
+        return promoted.path
+
+    def test_retitle_renders_new_title_and_check_passes(self):
+        root = self.make_project()
+        path = self._accepted(root)
+
+        result = adr_module.retitle_adr(
+            root,
+            adr_id="adr_retitle",
+            title="Financing banks per client",
+            update_entry_id="mse_extension0000001",
+            source="write-time",
+            reason="The accepted rule now permits several banks.",
+            timestamp="2026-12-02T10:02:00Z",
+        )
+
+        self.assertTrue(result.ok, result.issues)
+        record = parse_adr(path)
+        self.assertEqual(record.title, "Financing banks per client")
+        self.assertEqual(record.events[-1].kind, "adr-retitled")
+        rendered = read_text_file(path)
+        self.assertIn("title: Financing banks per client\n", rendered)
+        self.assertIn("# Financing banks per client\n", rendered)
+        self.assertEqual(check_adrs(root), (True, []))
+
+    def test_unchanged_base_reconciles_with_a_branch_retitle(self):
+        root = self.make_project()
+        path = self._accepted(root)
+        base = copy.deepcopy(parse_adr(path))
+        result = adr_module.retitle_adr(
+            root,
+            adr_id="adr_retitle",
+            title="Financing banks per client",
+            update_entry_id="mse_extension0000001",
+            source="write-time",
+            reason="The accepted rule now permits several banks.",
+            timestamp="2026-12-02T10:02:00Z",
+        )
+        self.assertTrue(result.ok, result.issues)
+
+        merged, issues = reconcile_adr_records(base, parse_adr(path))
+
+        self.assertEqual(issues, [])
+        self.assertIsNotNone(merged)
+        self.assertEqual(merged.title, "Financing banks per client")
+        self.assertEqual(validate_adr(merged, root), [])
+
+    def test_legacy_record_without_retitle_rerenders_byte_for_byte(self):
+        root = self.make_project()
+        path = self._accepted(root)
+        original = read_text_file(path)
+
+        parsed = parse_adr(path)
+
+        self.assertEqual(render_adr(parsed), original)
+        self.assertNotIn("replacement_ref", event_to_dict(parsed.events[0]))
+        self.assertNotIn("previous_title", event_to_dict(parsed.events[0]))
+        self.assertNotIn("title", event_to_dict(parsed.events[0]))
+
+    def test_competing_branch_retitles_are_refused(self):
+        root = self.make_project()
+        path = self._accepted(root)
+        base = copy.deepcopy(parse_adr(path))
+        left_result = adr_module.retitle_adr(
+            root,
+            adr_id="adr_retitle",
+            title="Several financing banks per client",
+            update_entry_id="mse_extension0000001",
+            source="write-time",
+            reason="Left branch wording.",
+            timestamp="2026-12-02T10:02:00Z",
+        )
+        self.assertTrue(left_result.ok, left_result.issues)
+        left = copy.deepcopy(parse_adr(path))
+        path.write_text(render_adr(base), encoding="utf-8")
+        right_result = adr_module.retitle_adr(
+            root,
+            adr_id="adr_retitle",
+            title="Client financing-bank allocation",
+            update_entry_id="mse_extension0000001",
+            source="write-time",
+            reason="Right branch wording.",
+            timestamp="2026-12-02T10:03:00Z",
+        )
+        self.assertTrue(right_result.ok, right_result.issues)
+
+        merged, issues = reconcile_adr_records(left, parse_adr(path))
+
+        self.assertIsNone(merged)
+        self.assertTrue(any("competing retitles" in issue for issue in issues), issues)
+
+    def test_empty_and_unchanged_retitles_are_refused(self):
+        root = self.make_project()
+        self._accepted(root)
+        for title in ("", "   ", "One financing bank per client in the MVP"):
+            result = adr_module.retitle_adr(
+                root,
+                adr_id="adr_retitle",
+                title=title,
+                update_entry_id="mse_extension0000001",
+                source="write-time",
+                reason="Retitle the concern.",
+                timestamp="2026-12-02T10:02:00Z",
+                dry_run=True,
+            )
+            self.assertFalse(result.ok, title)
+
+    def test_retitle_cannot_bypass_update_entry_provenance(self):
+        root = self.make_project()
+        path = self._accepted(root)
+        result = adr_module.retitle_adr(
+            root,
+            adr_id="adr_retitle",
+            title="Financing banks per client",
+            update_entry_id="mse_extension0000001",
+            source="write-time",
+            reason="The accepted rule now permits several banks.",
+            timestamp="2026-12-02T10:02:00Z",
+        )
+        self.assertTrue(result.ok, result.issues)
+        record = parse_adr(path)
+        record.events[-1] = replace(
+            record.events[-1],
+            update_entry_id=None,
+            founding_source="bootstrap",
+        )
+
+        issues = validate_adr(record, root)
+
+        self.assertTrue(any("requires update_entry_id" in issue for issue in issues), issues)
+        self.assertTrue(any("cannot carry decision lineage" in issue for issue in issues), issues)
+
+    def test_supersede_to_existing_repo_ref_replays_and_checks(self):
+        root = self.make_project()
+        path = self._accepted(root, "adr_external_home")
+        rules = root / "docs" / "rules"
+        rules.mkdir()
+        (rules / "financing.md").write_text("# Financing\n\n## allocation\n", encoding="utf-8")
+
+        result = transition_adr(
+            root,
+            adr_id="adr_external_home",
+            status="superseded",
+            update_entry_id="mse_extension0000001",
+            source="write-time",
+            expected_authoritative_decision="mse_extension0000001:d1",
+            replacement_ref="docs/rules/financing.md#allocation",
+            reason="The operational rule now lives in the rules register.",
+            timestamp="2026-12-02T10:02:00Z",
+        )
+
+        self.assertTrue(result.ok, result.issues)
+        record = parse_adr(path)
+        self.assertEqual(record.current_status, "superseded")
+        self.assertEqual(record.state.superseded_by, "docs/rules/financing.md#allocation")
+        self.assertIn(
+            "Authority moves to: `docs/rules/financing.md#allocation`",
+            read_text_file(path).split("## Event ledger")[0],
+        )
+        self.assertEqual(check_adrs(root), (True, []))
+
+    def test_unchanged_base_reconciles_with_external_supersession(self):
+        root = self.make_project()
+        path = self._accepted(root, "adr_external_home")
+        (root / "docs" / "rules.md").write_text("# Rules\n", encoding="utf-8")
+        base = copy.deepcopy(parse_adr(path))
+        result = transition_adr(
+            root,
+            adr_id="adr_external_home",
+            status="superseded",
+            update_entry_id="mse_extension0000001",
+            source="write-time",
+            expected_authoritative_decision="mse_extension0000001:d1",
+            replacement_ref="docs/rules.md",
+            reason="The rules register is authoritative.",
+            timestamp="2026-12-02T10:02:00Z",
+        )
+        self.assertTrue(result.ok, result.issues)
+
+        merged, issues = reconcile_adr_records(base, parse_adr(path))
+
+        self.assertEqual(issues, [])
+        self.assertIsNotNone(merged)
+        self.assertEqual(merged.state.superseded_by, "docs/rules.md")
+        self.assertEqual(validate_adr(merged, root), [])
+
+    def test_replacement_ref_validation_refuses_missing_both_neither_and_no_reason(self):
+        root = self.make_project()
+        self._accepted(root, "adr_external_home")
+        (root / "docs" / "rules.md").write_text("# Rules\n", encoding="utf-8")
+        common = dict(
+            cwd=root,
+            adr_id="adr_external_home",
+            status="superseded",
+            update_entry_id="mse_extension0000001",
+            source="write-time",
+            timestamp="2026-12-02T10:02:00Z",
+            dry_run=True,
+        )
+
+        missing = transition_adr(
+            **common,
+            replacement_ref="docs/missing.md",
+            reason="Move authority.",
+        )
+        both = transition_adr(
+            **common,
+            replacement_adr="adr_other",
+            replacement_ref="docs/rules.md",
+            reason="Move authority.",
+        )
+        neither = transition_adr(**common, reason="Move authority.")
+        no_reason = transition_adr(**common, replacement_ref="docs/rules.md", reason="")
+
+        for result in (missing, both, neither, no_reason):
+            self.assertFalse(result.ok, result)
+
+    def test_cli_exposes_retitle_and_replacement_ref(self):
+        root = self.make_project()
+        self._accepted(root, "adr_cli_retitle")
+        self._accepted(root, "adr_cli_external")
+        (root / "docs" / "rules.md").write_text("# Rules\n", encoding="utf-8")
+
+        retitle_code, _stdout, retitle_stderr = self.run_cli(
+            root,
+            [
+                "adr", "retitle", "--adr-id", "adr_cli_retitle",
+                "--title", "Financing banks per client",
+                "--update-entry-id", "mse_extension0000001",
+                "--source", "write-time",
+                "--reason", "The accepted scope changed.",
+                "--timestamp", "2026-12-02T10:02:00Z",
+            ],
+        )
+        self.assertEqual(retitle_code, 0, retitle_stderr)
+        transition_code, _stdout, transition_stderr = self.run_cli(
+            root,
+            [
+                "adr", "transition", "--adr-id", "adr_cli_external",
+                "--status", "superseded",
+                "--update-entry-id", "mse_extension0000001",
+                "--expected-authoritative-decision", "mse_extension0000001:d1",
+                "--source", "write-time",
+                "--replacement-ref", "docs/rules.md",
+                "--reason", "The rules register is authoritative.",
+                "--timestamp", "2026-12-02T10:02:00Z",
+            ],
+        )
+        self.assertEqual(transition_code, 0, transition_stderr)
+        show_code, show_stdout, show_stderr = self.run_cli(
+            root,
+            ["adr", "show", "adr_cli_external", "--json"],
+        )
+        self.assertEqual(show_code, 0, show_stderr)
+        self.assertEqual(json.loads(show_stdout)["superseded_by"], "docs/rules.md")
+        list_code, list_stdout, list_stderr = self.run_cli(root, ["adr", "list", "--json"])
+        self.assertEqual(list_code, 0, list_stderr)
+        listed = {item["adr_id"]: item for item in json.loads(list_stdout)}
+        self.assertEqual(listed["adr_cli_external"]["superseded_by"], "docs/rules.md")
 
 
 class DocumentationAuthorityTests(ProjectFixture):
