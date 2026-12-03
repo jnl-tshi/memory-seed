@@ -26,6 +26,8 @@ docs:
     - 7_Replaced
     - 8_Deferred
   allowlist:
+    - 1_Inbox/jnl-mode
+    - 1_Inbox/jnl-mode/playbooks
     - 3_Spec/deprecated
     - 3_Spec/draft
     - 4_Reference/archived

@@ -987,6 +987,18 @@
       "rationale": "Preserved with its source authority and provenance."
     },
     {
+      "source": "topics.assertion.proposed_topics",
+      "classification": "proposed_topic_candidate",
+      "target": "topic_assertions.metadata_json",
+      "rationale": "A proposed topic is not yet in the taxonomy; it is kept with its assertion as non-authoritative evidence and never becomes a topic_id."
+    },
+    {
+      "source": "topics.assertion.proposed_topics.area",
+      "classification": "proposed_topic_candidate",
+      "target": "topic_assertions.metadata_json",
+      "rationale": "A proposed topic is not yet in the taxonomy; it is kept with its assertion as non-authoritative evidence and never becomes a topic_id."
+    },
+    {
       "source": "topics.assertion.source",
       "classification": "authoritative",
       "target": "record_origins.source_kind",
