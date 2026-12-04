@@ -8,6 +8,7 @@ clutter this one.
 
 **Contents** (12 documents as of 2026-07-16; `docs index` will render this as a table in P2):
 
+- `jnl-mode/` — JNL's routing skill (`SKILL.md`), its `jnl-feature` playbook, plan template and ADR review brief; moved from `1_Inbox` on 2026-12-04 once in use. The user skill folders hold the installed copies.
 - `freshness-aware-memory-ranking-proposal.md` — supersession dampener + `evolved_head`, on by default.
 - `real-corpus-ranking-validation-gate-proposal.md` — reusable full-corpus ranking A/B gate and binding
   "expose before you rank" contract.

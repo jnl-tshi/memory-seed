@@ -1,8 +1,5 @@
 # Inbox
 
-- [jnl-mode skill draft](jnl-mode/SKILL.md)
-  — 2026-11-28 draft of JNL's personal routing skill (Memory Seed owns orientation, worktrees, records
-  and landing; pstack owns playbooks, review and prose). Source for the copies in the user skill folders.
 - [Memory search parameter tuning and consistency](memory-search-parameter-tuning-and-consistency-plan.md)
   — refined 2026-09-10 through discovery: establish consistency, measure current performance,
   then evaluate component exclusion floors; includes staged capability allocation and review.
