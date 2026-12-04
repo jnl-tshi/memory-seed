@@ -29,6 +29,8 @@ demo/.thumbnails/
 node_modules/
 /package.json
 /package-lock.json
+# Local uv resolution; dependencies are declared in pyproject.toml
+/uv.lock
 /%SystemDrive%/
 
 # Local Memory Lense prototype exports kept outside packaged source
