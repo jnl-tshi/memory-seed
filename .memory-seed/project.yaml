@@ -26,8 +26,6 @@ docs:
     - 7_Replaced
     - 8_Deferred
   allowlist:
-    - 1_Inbox/jnl-mode
-    - 1_Inbox/jnl-mode/playbooks
     - 3_Spec/deprecated
     - 3_Spec/draft
     - 4_Reference/archived
@@ -35,6 +33,7 @@ docs:
     - 4_Reference/trace-humanised-dashboard-references
     - 4_Reference/brand
     - 5_Completed/agent-templates
+    - 5_Completed/jnl-mode
 
 # Shared planning policy. Local/task settings may tighten these values only.
 delivery_quality:

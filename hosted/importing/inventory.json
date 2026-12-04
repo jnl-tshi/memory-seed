@@ -10,11 +10,11 @@
     "link_assertions": 1515,
     "link_sidecar_files": 99,
     "project_manifests": 1,
-    "session_entries": 1343,
-    "session_files": 121,
-    "topic_assertions": 1222,
+    "session_entries": 1344,
+    "session_files": 122,
+    "topic_assertions": 1223,
     "topic_catalogs": 1,
-    "topic_sidecar_files": 109
+    "topic_sidecar_files": 110
   },
   "families": [
     "archive-snapshots",
@@ -232,14 +232,14 @@
   },
   "observed_actor_counts": {
     "agent_types": {
-      "claude": 782,
+      "claude": 783,
       "claude-opus-4-8": 25,
       "claude-sonnet-4-6": 20,
       "codex": 574
     },
     "decision_origins": {
       "agent": 92,
-      "user": 136
+      "user": 137
     },
     "legacy_agent_names": {
       "<null>": 252,
@@ -264,10 +264,10 @@
       "derived": 926,
       "human-amendment": 4,
       "reconstructed": 2,
-      "write-time": 818
+      "write-time": 819
     },
     "user_initials": {
-      "JNL": 1396,
+      "JNL": 1397,
       "USER": 5
     }
   }

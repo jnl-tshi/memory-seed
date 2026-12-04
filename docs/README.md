@@ -82,6 +82,7 @@ listed exception inside a lane.
 | Path | Reason | Action |
 |---|---|---|
 | `5_Completed/agent-templates/` | persona template sources | keep (nested reference) |
+| `5_Completed/jnl-mode/` | JNL's routing skill, its project playbook and plan template (installed copies live in the user skill folders) | keep (nested reference) |
 | `4_Reference/memory-trace-phase0-baseline/` | captured baseline artifacts | keep |
 | `4_Reference/archived/` | sources whose actionable items were extracted; each carries `extracted_into` | keep |
 | `3_Spec/draft/` | candidate contracts, not yet binding (`spec_binding: draft` or `candidate`) | keep |
