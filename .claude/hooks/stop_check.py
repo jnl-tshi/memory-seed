@@ -164,6 +164,9 @@ def main():
     try:
         fp, _dirty = fingerprint(cwd)
         path = state_path(cwd, args.mode)
+        for cmd in args.commands:  # installing a missing dependency must count as a change
+            if cmd.startswith("@requires:"):
+                fp += f"|{os.path.exists(os.path.join(cwd, cmd.split(':', 1)[1]))}"
     except (subprocess.CalledProcessError, OSError) as e:
         hold(f"Stop check ({args.mode}) could not read git state: {e}")
     lock = path + ".lock"

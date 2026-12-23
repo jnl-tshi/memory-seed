@@ -9,7 +9,7 @@
           },
           {
             "type": "command",
-            "command": "python3 .claude/hooks/stop_check.py --mode fast -- \"@requires:memory-trace/client/node_modules\" \"python -m memory_seed.cli links check\" \"python -m memory_seed.cli docs check\" \"python -m memory_seed.cli docs index --check\" \"npm --prefix memory-trace/client run typecheck\" \"npm --prefix memory-trace/client test\" \"npm --prefix memory-trace/client run lint:sidecars\"",
+            "command": "python3 .claude/hooks/stop_check.py --mode fast -- \"python -m memory_seed.cli links check\" \"python -m memory_seed.cli docs check\" \"python -m memory_seed.cli docs index --check\" \"@requires:memory-trace/client/node_modules\" \"npm --prefix memory-trace/client run typecheck\" \"npm --prefix memory-trace/client test\" \"npm --prefix memory-trace/client run lint:sidecars\"",
             "timeout": 360
           },
           {
