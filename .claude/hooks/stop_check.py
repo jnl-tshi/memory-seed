@@ -12,6 +12,7 @@ Wire `fast` as a normal Stop hook (exit 2 sends Claude back to fix the failure) 
 - The first run in a checkout always runs the checks, even on a clean tree.
 - After 3 blocked stops on the same change, the next stop is allowed with a message for the user,
   matching JNL mode's three-fix-rounds rule.
+- `@requires:<path>` fails with an install hint when a dependency folder such as node_modules is missing.
 - `@secrets` is a built-in check: gitleaks over unstaged, staged and untracked changes.
 - A git error, or a run already in progress in this checkout, blocks once; if Claude is already
   being held by a Stop hook, it warns instead of trapping the session.
@@ -109,6 +110,12 @@ def run_checks(commands, cwd, timeout):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return cmd, f"not started: the {timeout}s budget ran out"
+        if cmd.startswith("@requires:"):  # a dependency folder that must exist, e.g. node_modules
+            need = cmd.split(":", 1)[1]
+            if not os.path.exists(os.path.join(cwd, need)):
+                return cmd, (f"{need} is missing, so the checks cannot run. Install the project's dependencies "
+                             "from its lockfile (for example `npm ci` in that folder), then finish again.")
+            continue
         if cmd == "@secrets":
             ok, out = secrets_check(cwd, deadline)
             if not ok:
