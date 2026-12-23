@@ -6,6 +6,17 @@
           {
             "type": "command",
             "command": "python3 .memory-seed/hooks/session-log-check.py"
+          },
+          {
+            "type": "command",
+            "command": "python3 .claude/hooks/stop_check.py --mode fast -- \"python -m memory_seed.cli links check\" \"python -m memory_seed.cli docs check\" \"python -m memory_seed.cli docs index --check\" \"@requires:memory-trace/client/node_modules\" \"npm --prefix memory-trace/client run typecheck\" \"npm --prefix memory-trace/client test\" \"npm --prefix memory-trace/client run lint:sidecars\"",
+            "timeout": 360
+          },
+          {
+            "type": "command",
+            "command": "python3 .claude/hooks/stop_check.py --mode slow --timeout 840 -- \"python -m pytest -n auto -q\" \"@secrets\"",
+            "timeout": 900,
+            "asyncRewake": true
           }
         ]
       }
