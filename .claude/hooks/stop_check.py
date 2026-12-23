@@ -212,7 +212,7 @@ def check(args, cwd, fp, path, timeout):
         save(path, {"passed": fp})
         return
     attempts = state.get("attempts", 0) + 1 if state.get("failing") == fp else 1
-    save(path, {"passed": state.get("passed"), "failing": fp, "attempts": attempts})
+    save(path, {"failing": fp, "attempts": attempts})  # a failure voids the earlier pass
     print(f"Stop check ({args.mode}) failed: `{failed}` (attempt {attempts} of {MAX_ATTEMPTS}). "
           f"Fix the cause before finishing; do not loosen the check.\n{output}", file=sys.stderr)
     sys.exit(2)
