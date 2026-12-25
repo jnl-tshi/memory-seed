@@ -103,11 +103,8 @@ def read_text_file(path: Path) -> str:
 
 def write_text_file(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        normalize_text(content),
-        encoding=CANONICAL_ENCODING,
-        newline=CANONICAL_NEWLINE,
-    )
+    # Encode first: opening for writing truncates, so a failure after that loses the file.
+    path.write_bytes(normalize_text(content).encode(CANONICAL_ENCODING))
 
 
 def append_text_file(path: Path, content: str) -> None:

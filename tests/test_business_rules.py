@@ -517,3 +517,81 @@ def test_a_commented_out_test_is_not_a_title(project):
     (project / "tests").mkdir()
     (project / "tests" / "a.js").write_text('/*\nit("BR-001", () => {});\n*/\n', encoding="utf-8")
     assert rules.trace_rules(project)["without_test_title"] == ["BR-001"]
+
+
+def test_a_failed_write_keeps_the_file(project):
+    _register(project, _rule(1))
+    path = project / ".memory-seed" / "rules" / "visits.md"
+    before = path.read_bytes()
+    with pytest.raises(UnicodeEncodeError):
+        rules.propose_rule(project, area="visits", title="\ud800", rule="R", source="S", owner="o", by="b")
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("text", [
+    f"~~~html\n{rules.INDEX_START}\n~~~\n\n## Owner notes\n\n{rules.INDEX_END}\n",
+    f"{rules.INDEX_START} `note`\n## Owner notes\n{rules.INDEX_END}\n",
+])
+def test_only_a_bare_marker_line_delimits_the_index(project, text):
+    rules.init_register(project)
+    readme = project / ".memory-seed" / "rules" / "README.md"
+    readme.write_text(text, encoding="utf-8")
+    assert rules.write_index(project) is False
+    assert readme.read_text("utf-8") == text
+
+
+def test_adopt_keeps_a_file_edited_during_the_move(project, monkeypatch):
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    source = old / "visits.md"
+    source.write_text(_rule(1), encoding="utf-8")
+    real = rules._move_files
+
+    def edit_first(*args):
+        source.write_text(_rule(1) + "Owner correction.\n", encoding="utf-8")
+        return real(*args)
+
+    monkeypatch.setattr(rules, "_move_files", edit_first)
+    assert rules.adopt_register(project, "docs/rules").issues
+    assert "Owner correction." in source.read_text("utf-8")
+    assert not (project / ".memory-seed" / "rules" / "visits.md").exists()
+    assert not list(old.glob("*.adopting"))
+
+
+def test_adopt_rewrites_bracketed_and_titled_links(project):
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    (project / "docs" / "tax policy.md").write_text("x", encoding="utf-8")
+    (project / "docs" / "overview.md").write_text("x", encoding="utf-8")
+    (old / "visits.md").write_text(
+        _rule(1) + '[a](../overview.md "Read first")\n\n[v]: <../tax policy.md>\n', encoding="utf-8")
+    assert rules.adopt_register(project, "docs/rules").issues == []
+    moved = (project / ".memory-seed" / "rules" / "visits.md").read_text("utf-8")
+    assert '[a](../../docs/overview.md "Read first")' in moved
+    assert "[v]: <../../docs/tax%20policy.md>" in moved
+
+
+@pytest.mark.parametrize("fence", ["```\n", "~~~\n"])
+def test_an_open_code_block_blocks_a_proposal(project, fence):
+    _register(project, _rule(1), fence)
+    assert any("never closed" in error for error in rules.check_rules(project).errors)
+    result = rules.propose_rule(project, area="visits", title="T", rule="R", source="S", owner="o", by="b")
+    assert not result.ok
+
+
+def test_confirm_stays_outside_a_tilde_fence(project):
+    fence = "~~~md\n- **Example:** keep\n~~~\n"
+    _register(project, _rule(1, status="proposed", extra=fence))
+    assert rules.change_status(project, action="confirm", rule_id="BR-001",
+                               decision=f"{ENTRY_ID}:d1", by="JNL").ok
+    assert fence in (project / ".memory-seed" / "rules" / "visits.md").read_text("utf-8")
+    assert "Confirmed" in rules.find_rule(project, "BR-001").fields
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="case-insensitive paths")
+def test_an_adr_path_in_another_case_is_accepted_on_windows(project):
+    _register(project, _rule(1))
+    (project / ".memory-seed" / "decisions").mkdir()
+    (project / ".memory-seed" / "decisions" / "adr_x.md").write_text(
+        '{"replacement_ref": ".MEMORY-SEED/rules/visits.md#br-001"}\n', encoding="utf-8")
+    assert rules.check_rules(project).errors == []
