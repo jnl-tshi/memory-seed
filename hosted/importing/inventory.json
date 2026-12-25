@@ -4,17 +4,17 @@
     "adr_events": 294,
     "adrs": 67,
     "archive_files": 117,
-    "constitution_clauses": 30,
+    "constitution_clauses": 31,
     "diagram_assertions": 117,
     "diagram_sidecar_files": 30,
     "link_assertions": 1515,
     "link_sidecar_files": 99,
     "project_manifests": 1,
-    "session_entries": 1344,
-    "session_files": 122,
-    "topic_assertions": 1223,
+    "session_entries": 1351,
+    "session_files": 124,
+    "topic_assertions": 1227,
     "topic_catalogs": 1,
-    "topic_sidecar_files": 110
+    "topic_sidecar_files": 112
   },
   "families": [
     "archive-snapshots",
@@ -232,14 +232,14 @@
   },
   "observed_actor_counts": {
     "agent_types": {
-      "claude": 783,
+      "claude": 790,
       "claude-opus-4-8": 25,
       "claude-sonnet-4-6": 20,
       "codex": 574
     },
     "decision_origins": {
-      "agent": 92,
-      "user": 137
+      "agent": 93,
+      "user": 142
     },
     "legacy_agent_names": {
       "<null>": 252,
@@ -264,10 +264,10 @@
       "derived": 926,
       "human-amendment": 4,
       "reconstructed": 2,
-      "write-time": 819
+      "write-time": 823
     },
     "user_initials": {
-      "JNL": 1397,
+      "JNL": 1404,
       "USER": 5
     }
   }

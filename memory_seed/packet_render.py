@@ -144,6 +144,18 @@ def render_task_packet(packet: Mapping[str, Any], packet_path: str, *, handoff: 
             *_quoted("evidence", {"id": item["id"], "kind": item["kind"], "source": item["source"],
                                   "lines": f"{start}-{end}"}, item["content"]),
         ]
+    if packet.get("business_rules"):
+        lines += [
+            "",
+            "## Business rules",
+            "",
+            "These say what the product does. A confirmed business rule wins over this brief; report the conflict.",
+            "A rule with another status is not agreed yet: it does not override the brief; report a difference.",
+            "If a rule and an ADR conflict, stop the dependent work and report it.",
+        ]
+        for rule in packet["business_rules"]:
+            lines += ["", *_quoted("business-rule", {"id": rule["id"], "title": rule["title"],
+                                                     "status": rule["status"]}, rule["rule"])]
     projection = packet["constitution_projection"]
     lines += ["", "## Constitution", ""]
     if projection["mode"] == "anchored_clauses":

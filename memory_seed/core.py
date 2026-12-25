@@ -9255,6 +9255,13 @@ def _abort_refused_merge(
     result.issues.append("merge aborted automatically; nothing was committed")
 
 
+def _merged_rule_id_issues(root: Path) -> list[str]:
+    """Two branches can add the same BR ID in different files; Git merges that cleanly."""
+    from .rules import duplicate_id_issues, has_register
+
+    return duplicate_id_issues(root) if has_register(root) else []
+
+
 def session_merge_branch(
     cwd: str | Path = ".",
     *,
@@ -9424,6 +9431,12 @@ def session_merge_branch(
     result.planned_topic_sidecars = list(applied.planned_topic_sidecars)
     result.removed_sources = list(applied.removed_sources)
     result.already_present = list(applied.already_present)
+
+    duplicates = _merged_rule_id_issues(root)
+    if duplicates:
+        result.issues.extend(duplicates)
+        _abort_refused_merge(root, result)
+        return result
 
     # The clean-tree precondition makes this sweep safe: the only changes under
     # sessions/ at this point are the merge itself plus fuse's writes/removals.
@@ -9617,6 +9630,10 @@ def session_prepare_pr_branch(
             result.issues.append(f"git merge failed without starting a merge: {merge_out or '(no output)'}")
             return result
         # Already up to date with base: nothing to rewrite or commit.
+        duplicates = _merged_rule_id_issues(root)
+        if duplicates:
+            result.issues.extend(duplicates)
+            return result
         result.ready = True
         result.changed = False
         result.branch_head = _resolve_commit(root, "HEAD")
@@ -9684,6 +9701,12 @@ def session_prepare_pr_branch(
     if code != 0 or remaining:
         listing = ", ".join(remaining) if remaining else "(unknown)"
         result.issues.append(f"unmerged paths remain after branch prep: {listing}")
+        _abort_refused_merge(root, result)
+        return result
+
+    duplicates = _merged_rule_id_issues(root)
+    if duplicates:
+        result.issues.extend(duplicates)
         _abort_refused_merge(root, result)
         return result
 
@@ -10175,6 +10198,10 @@ SEED_FILES = [
         ".memory-seed/skills/worktree_reconciliation.md",
     ),
     SeedFile(
+        SEED_ROOT / MEMORY_DIR_NAME / "skills" / "business_rules.md",
+        ".memory-seed/skills/business_rules.md",
+    ),
+    SeedFile(
         SEED_ROOT / MEMORY_DIR_NAME / "skills" / "adr_sweep.md",
         ".memory-seed/skills/adr_sweep.md",
     ),
@@ -10497,6 +10524,7 @@ CORE_SKILL_NAMES = (
     "orientation.md",
     "end_of_turn.md",
     "worktree_reconciliation.md",
+    "business_rules.md",
     "adr_sweep.md",
     "memory_hygiene.md",
     "risk_signaling.md",
@@ -10570,6 +10598,7 @@ OPTIONAL_SKILL_NAMES = tuple(
 )
 
 SKILL_DESCRIPTIONS = {
+    "business_rules.md": "Keep a business project's rules register, separate from ADRs.",
     "adr_sweep.md": "Review ADR coverage and freshness with evidence-backed advisory recommendations.",
     "agent_collaboration.md": "Coordinate branch, worktree, and multi-agent handoff workflows.",
     "code_search.md": "Use precise repository search and symbol lookup before broad reads.",
@@ -13368,6 +13397,11 @@ def doctor(cwd: str | Path = ".", *, step_budget_tokens: int | None = None) -> D
             "(UTF-8/LF/NFC drift, likely mojibake, or implicit Python text I/O). Run "
             "`memory-seed encoding check` for the full report."
         )
+
+    from .rules import check_rules, has_register
+
+    if has_register(target_root):
+        warnings.extend(f"Business rules: {issue}" for issue in check_rules(target_root).errors)
 
     return DoctorResult(
         ok=control_plane_ok and bootstrap_complete,
