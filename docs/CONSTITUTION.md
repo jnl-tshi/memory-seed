@@ -400,6 +400,7 @@ or silently redefine them. Projects without a declared ratified Constitution rem
 their authority chain at the concern-owning control file.
 
 <!-- constitution-ref: constitution:v2#business-rules -->
+<!-- constitution-topics: governance-profile -->
 Where a project keeps a business-rules register, a confirmed rule is authoritative for what the
 product does; an accepted ADR is authoritative for how the system does it. A rule prevails over a task
 brief. A conflict between a rule and an ADR is not resolved by rank: it is flagged to the user, and the
