@@ -109,12 +109,21 @@ def cited_files(chunk: Any, files: Sequence[str]) -> list[str]:
 
 def _decision_title(chunk: Any) -> str:
     heading = chunk.heading_path[-1] if chunk.heading_path else chunk.title
-    return re.sub(r"^(D[0-9]+\s*-\s*)?(Decision|Documentation):\s*", "", heading).strip()
+    return re.sub(r"^(D[0-9]+\s*-\s*)?(Decision|Documentation)\b\s*:?\s*", "", heading).strip()
+
+
+def _shown_title(chunk: Any) -> str:
+    """The heading, or the decision's own first words when the heading names nothing."""
+    title = _decision_title(chunk)
+    if title:
+        return title
+    match = re.search(r"^\s*-\s*D:\s*(.+)$", chunk.text, re.MULTILINE)
+    return match.group(1).strip()[:100] if match else str(chunk.chunk_id)
 
 
 def decision_reference(chunk: Any, root: Path, why: str = "", status: str = "current") -> Reference:
     return Reference(
-        chunk.chunk_id, _decision_title(chunk), status,
+        chunk.chunk_id, _shown_title(chunk), status,
         _relative(chunk.source_path, root), chunk.start_line, why,
     )
 
@@ -292,7 +301,7 @@ def suggest_links(chunks: Sequence[Any], decision_ids: Sequence[str], files: Seq
             if frozenset({newer.entry_id, older.entry_id}) in linked:
                 continue
             shared = sorted(set(cited_files(newer, files)) & set(cited_files(older, files)))
-            words = sorted(terms(_decision_title(newer)) & terms(_decision_title(older)))
+            words = sorted(terms(_shown_title(newer)) & terms(_shown_title(older)))
             if not shared or not words:
                 continue
             found.append((len(shared) + len(words), newer, older, shared, words))
@@ -300,9 +309,9 @@ def suggest_links(chunks: Sequence[Any], decision_ids: Sequence[str], files: Seq
     return [
         {
             "source": newer.chunk_id,
-            "source_title": _decision_title(newer),
+            "source_title": _shown_title(newer),
             "target": older.chunk_id,
-            "target_title": _decision_title(older),
+            "target_title": _shown_title(older),
             "shared_files": shared,
             "shared_words": words,
             "approve": (

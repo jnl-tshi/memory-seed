@@ -2083,6 +2083,10 @@ def main(argv: list[str] | None = None) -> int:
 
                     if not args.packet_out:
                         raise ValueError("--packet-out is required")
+                    if args.binding_file or args.environment_file or args.pricing_file:
+                        raise ValueError("--binding-file, --environment-file and --pricing-file need --dispatch-file")
+                    if args.draft and not Path(args.draft).is_file():
+                        raise ValueError(f"no draft file at {args.draft}")
                     if Path(args.packet_out).exists() and not args.overwrite:
                         raise ValueError(f"refusing to overwrite existing packet: {args.packet_out}")
                     state = update_draft(load_draft(args.draft) if args.draft else new_draft(), draft_changes(

@@ -23,6 +23,9 @@ from .task_packet import (
     canonical_task_packet_json,
 )
 
+# A read-only review with no command to run states its acceptance criterion instead.
+REVIEW_CRITERION = "cite a file and line for every finding"
+
 RENDER_SCHEMA = "memory-seed/task-packet-render"
 RENDER_VERSION = 1
 _LITE_PATH = ".memory-seed/skills/subagent_orientation.md"
@@ -123,6 +126,8 @@ def render_task_packet(packet: Mapping[str, Any], packet_path: str, *, handoff: 
         "",
         "Observables (each must exit with the stated code):",
         *_bullets([
+            f"{item['command']} (a criterion, not a command) ({item['name']})"
+            if item["command"] == REVIEW_CRITERION else
             f"`{item['command']}` -> exit {item['expected_exit_code']} ({item['name']})"
             for item in execution["acceptance_observables"]
         ]),

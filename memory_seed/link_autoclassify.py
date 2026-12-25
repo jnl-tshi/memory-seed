@@ -335,7 +335,9 @@ def apply_auto_links(
     return payload
 
 
-def _guarded_append(root: Path, blocks: dict[Path, list[str]], action: str) -> dict[str, Any]:
+def _guarded_append(
+    root: Path, blocks: dict[Path, list[str]], action: str, verify: Any = None,
+) -> dict[str, Any]:
     """Append sidecar blocks; restore every file when `links check` then fails."""
     from .core import check_session_links
     from .retrieval import diff_graph_snapshots, effective_graph_snapshot
@@ -358,6 +360,8 @@ def _guarded_append(root: Path, blocks: dict[Path, list[str]], action: str) -> d
                 f"links check failed after {action}; rolled back: "
                 + "; ".join(f"{issue.kind}: {issue.detail}" for issue in errors[:5])
             )
+        if verify is not None:
+            verify()
     except Exception:
         for path, text in originals.items():
             if text is None:
@@ -386,7 +390,7 @@ def approve_link(
     the source is the newer decision.  The block is appended, retractable and
     names its approver.  It never moves an ADR head.
     """
-    from .core import MEMORY_DIR_NAME, resolve_runtime
+    from .core import _ENTRY_ID_RE, _ENTRY_TS_YAML_RE, MEMORY_DIR_NAME, resolve_runtime
     from .retrieval import load_corpus
 
     if kind not in APPROVED_KINDS:
@@ -436,7 +440,28 @@ def approve_link(
         "",
     ])
     path = _sidecar_path(root / MEMORY_DIR_NAME / "sessions", session_date)
-    delta = _guarded_append(root, {path: [block]}, "the approved link")
+    pair = (older.entry_id, source_ordinal, target_ordinal)
+    live = _live_kinds(newer, *pair)
+    if live & ({"related"} if kind == "related" else {"evolves", "replaces"}):
+        raise ValueError(f"{newer.chunk_id} and {older.chunk_id} are already linked ({', '.join(sorted(live))})")
+    heading = stamp.strftime('%Y-%m-%d %H:%M')
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    for written, body in _ENTRY_TS_YAML_RE.findall(existing):
+        found = _ENTRY_ID_RE.search(body)
+        if written == heading and found and found.group(1) == newer.entry_id:
+            raise ValueError(
+                f"a link block for {newer.entry_id} was already written at {heading}, and two blocks "
+                "cannot share a minute; approve this one in a minute"
+            )
+
+    def effective() -> None:
+        after = next(
+            item for item in load_corpus(root, granularity="decision") if item.chunk_id == newer.chunk_id
+        )
+        if ("related" if kind == "related" else kind) not in _live_kinds(after, *pair):
+            raise ValueError("the link would have no effect (it was retracted earlier); nothing was written")
+
+    delta = _guarded_append(root, {path: [block]}, "the approved link", effective)
     return {
         "source": newer.entry_id,
         "ref": ref,
@@ -445,6 +470,22 @@ def approve_link(
         "file": path.relative_to(root).as_posix(),
         "graph_delta": delta,
     }
+
+
+def _live_kinds(chunk: Any, entry_id: str, source_ordinal: str, target_ordinal: str) -> set[str]:
+    """The kinds of live edge from ``chunk`` to that record."""
+    kinds = set()
+    named = set()
+    for kind, source, target, ordinal, *_ in chunk.decision_edges:
+        if target != entry_id:
+            continue
+        named.add(kind)
+        if source in ("", source_ordinal or "d1") and ordinal in ("", target_ordinal or "d1"):
+            kinds.add(kind)
+    for kind, key in (("related", "related_entries"), ("evolves", "evolves"), ("replaces", "replaces")):
+        if kind not in named and any(str(ref).split()[0] == entry_id for ref in getattr(chunk, key)):
+            kinds.add(kind)
+    return kinds
 
 
 def verify_link(

@@ -19,12 +19,14 @@ from .reference_index import (
     INDEX_CAP,
     KINDS,
     decision_corpus,
+    materialize_index,
     project_root,
     rank_adrs,
     rank_decisions,
     rank_rules,
     suggest_links,
 )
+from .packet_render import REVIEW_CRITERION
 from .retrieval import RetrievalSpecResolutionError
 from .retrieval_profiles import RetrievalProfileValidationError
 from .task_packet import (
@@ -40,7 +42,7 @@ READ_ONLY_HANDOFFS = frozenset({"review", "other"})
 PINNED_EVIDENCE = 3
 _LIST_FIELDS = ("files", "checks", "include", "exclude", "forbidden", "non_goals")
 _TEXT_FIELDS = ("objective", "handoff", "base_branch", "owner", "agent_type")
-_REVIEW_CHECK = "cite a file and line for every finding"
+_REVIEW_CHECK = REVIEW_CRITERION
 
 
 def new_draft() -> dict[str, Any]:
@@ -60,6 +62,12 @@ def update_draft(draft: Mapping[str, Any], changes: Mapping[str, Any]) -> dict[s
     result = {**new_draft(), **draft}
     if result["schema"] != DRAFT_SCHEMA:
         raise ValueError(f"not a task draft: schema must be {DRAFT_SCHEMA!r}")
+    for name in _TEXT_FIELDS:
+        if not isinstance(result[name], str):
+            raise ValueError(f"draft field {name} must be text")
+    for name in _LIST_FIELDS:
+        if not isinstance(result[name], list) or not all(isinstance(item, str) for item in result[name]):
+            raise ValueError(f"draft field {name} must be a list of text")
     for name, value in changes.items():
         if not value:
             continue
@@ -195,6 +203,18 @@ def _split_choices(draft: Mapping[str, Any]) -> dict[str, dict[str, list[str]]]:
     return choices
 
 
+def _unknown_constitution(root: Path, refs: Sequence[str]) -> list[str]:
+    from .constitution_projection import find_constitution, parse_constitution
+
+    if not refs:
+        return []
+    path = find_constitution(root)
+    if path is None:
+        return list(refs)
+    document = parse_constitution(path.read_text(encoding="utf-8"), path.name)
+    return [ref for ref in refs if document.current_ref(ref) not in document.by_ref()]
+
+
 def build_draft(cwd: str | Path, draft: Mapping[str, Any]) -> dict[str, Any]:
     """Assemble one round: dispatch, binding, index, every problem and suggestions."""
     root = project_root(cwd)
@@ -252,16 +272,28 @@ def build_draft(cwd: str | Path, draft: Mapping[str, Any]) -> dict[str, Any]:
     if choices["include"]["rules"] and not has_register(root):
         problems.append(_problem("include", "this project has no business rules register", "", "invalid_input"))
 
+    named, missing = materialize_index(
+        root, {"adrs": choices["include"]["adrs"], "rules": choices["include"]["rules"] if has_register(root) else []},
+    )
+    missing += _unknown_constitution(root, choices["include"]["constitution"])
+    if missing:
+        problems.append(_problem("include", f"unknown record(s): {', '.join(missing)}", "", "invalid_input"))
+    included_adrs = [{**row, "why": "you included it"} for row in named.get("adrs", [])]
+    if len(included_adrs) > INDEX_CAP:
+        problems.append(_problem("include", f"the index holds at most {INDEX_CAP} ADRs", "--exclude <adr_id>",
+                                 "invalid_input"))
     index: dict[str, list[dict[str, Any]]] = {
-        "adrs": [item.to_dict() for item in rank_adrs(root, draft["objective"], files, pinned)
-                 if item.id not in excluded],
+        "adrs": included_adrs + [
+            item.to_dict() for item in rank_adrs(root, draft["objective"], files, pinned)
+            if item.id not in excluded and item.id not in choices["include"]["adrs"]
+        ],
         "rules": [item.to_dict() for item in rank_rules(root, draft["objective"], files)
                   if item.id not in excluded and item.id not in choices["include"]["rules"]],
         "decisions": [item.to_dict() for item in ranked_decisions if item.id not in pinned],
     }
     index = {kind: rows[:INDEX_CAP] for kind, rows in index.items()}
     index_ids = {
-        "adrs": list(dict.fromkeys([*choices["include"]["adrs"], *(row["id"] for row in index["adrs"])])),
+        "adrs": [row["id"] for row in index["adrs"]],
         "rules": [row["id"] for row in index["rules"]],
         "decisions": [row["id"] for row in index["decisions"]],
     }
@@ -347,6 +379,7 @@ def build_draft(cwd: str | Path, draft: Mapping[str, Any]) -> dict[str, Any]:
         "index": index,
         "link_suggestions": suggest_links(chunks, gathered, files),
         "defaulted": defaulted,
+        "files_to_create": absent if writing else [],
         "dispatch": dispatch,
         "binding": binding,
         "packet": packet,
@@ -373,6 +406,10 @@ def format_report(report: Mapping[str, Any]) -> str:
                 f"    -> {item['target']} {item['target_title']} (both cite {', '.join(item['shared_files'])})",
                 f"    {item['approve']}",
             ]
+    if report["files_to_create"]:
+        lines.append(
+            f"Not found, so the worker is told to create them: {', '.join(report['files_to_create'])}"
+        )
     lines.append("Defaulted: " + "; ".join(report["defaulted"]))
     lines.append("Change it with --include/--exclude <id>, --check, --non-goal or --files.")
     return "\n".join(lines) + "\n"

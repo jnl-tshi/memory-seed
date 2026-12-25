@@ -819,7 +819,7 @@ def normalize_task_dispatch(dispatch: Mapping[str, Any]) -> dict[str, Any]:
                 _fail(f"business_rules[{index}]", "must be a business rule ID such as 'BR-047'")
         normalized["business_rules"] = rule_ids
     if "reference_index" in dispatch:
-        from .reference_index import KINDS
+        from .reference_index import INDEX_CAP, KINDS
 
         index_in = _mapping(dispatch["reference_index"], "reference_index")
         _exact_keys(index_in, "reference_index", frozenset(KINDS), required=frozenset())
@@ -827,6 +827,9 @@ def normalize_task_dispatch(dispatch: Mapping[str, Any]) -> dict[str, Any]:
             kind: _string_list(index_in[kind], f"reference_index.{kind}")
             for kind in KINDS if kind in index_in
         }
+        for kind, ids in normalized["reference_index"].items():
+            if len(ids) > INDEX_CAP:
+                _fail(f"reference_index.{kind}", f"lists {len(ids)} records; the index holds at most {INDEX_CAP}")
     if "planning_evidence" in dispatch:
         normalized["planning_evidence"] = _normalize_planning_evidence(dispatch["planning_evidence"])
     if "design_discovery" in dispatch:

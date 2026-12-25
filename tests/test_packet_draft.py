@@ -5,13 +5,16 @@ from __future__ import annotations
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
+from memory_seed.core import apply_link_retract
 from memory_seed.link_autoclassify import approve_link
 from memory_seed.mcp_server import call_tool
-from memory_seed.packet_draft import build_draft, new_draft, update_draft
+from memory_seed.packet_draft import build_draft, format_report, new_draft, update_draft
 from memory_seed.packet_render import render_task_packet
 from memory_seed.retrieval import load_corpus
+from memory_seed.task_packet import TaskPacketValidationError, compile_task_packet
 
 SEED = Path(__file__).resolve().parents[1] / "memory_seed" / "seed" / ".memory-seed"
 
@@ -154,6 +157,51 @@ class PacketDraftTests(unittest.TestCase):
         newer = next(c for c in load_corpus(self.root, granularity="entry") if c.entry_id == "mse_draftnew001")
         self.assertIn("mse_draftold001", " ".join([*newer.related_entries, *map(str, newer.decision_edges)]))
         self.assertEqual([], build_draft(self.root, self.draft())["link_suggestions"])
+
+    def approve(self, kind: str, minute: int) -> dict:
+        return approve_link(self.root, "mse_draftnew001", "mse_draftold001", kind=kind,
+                            approved_by="JN", now=datetime(2026, 8, 2, 10, minute))
+
+    def test_approval_refuses_duplicates_and_a_shared_minute(self) -> None:
+        self.approve("evolves", 0)
+        for kind, minute in (("evolves", 1), ("replaces", 1), ("related", 0)):
+            with self.assertRaises(ValueError):
+                self.approve(kind, minute)
+        self.approve("related", 1)
+
+    def test_approving_a_retracted_link_writes_nothing(self) -> None:
+        written = self.root / self.approve("related", 0)["file"]
+        retracted = apply_link_retract(
+            self.root, from_entry="mse_draftnew001", kind="related", ref="mse_draftold001",
+            timestamp="2026-08-02 10:01")
+        self.assertTrue(retracted.ok, retracted)
+        before = written.read_bytes()
+        with self.assertRaisesRegex(ValueError, "no effect"):
+            self.approve("related", 2)
+        self.assertEqual(before, written.read_bytes())
+
+    def test_bad_ids_are_all_reported_and_the_index_stays_capped(self) -> None:
+        report = build_draft(self.root, self.draft(
+            objective="", include=["adr_nope", "BR-999", "constitution:v1#nope", "mse_nope:d1"]))
+        said = " ".join(item["message"] for item in report["problems"])
+        for identifier in ("adr_nope", "BR-999", "constitution:v1#nope", "mse_nope:d1"):
+            self.assertIn(identifier, said)
+        dispatch = build_draft(self.root, self.draft())["dispatch"]
+        dispatch["reference_index"] = {"adrs": [f"adr_{n}" for n in range(6)]}
+        with self.assertRaisesRegex(TaskPacketValidationError, "at most 5"):
+            compile_task_packet(dispatch, build_draft(self.root, self.draft())["binding"], self.root)
+
+    def test_files_to_be_created_are_named_and_the_review_criterion_is_not_a_command(self) -> None:
+        report = build_draft(self.root, self.draft(
+            handoff="implementation", checks=["python -m pytest"], files=["src/invoice.py", "src/invocie.py"]))
+        self.assertIn("create them: src/invocie.py", format_report(report))
+        prompt = render_task_packet(build_draft(self.root, self.draft())["packet"], "p.json", handoff="review")
+        self.assertIn("(a criterion, not a command)", prompt)
+
+    def test_a_malformed_mcp_draft_is_an_error_not_a_crash(self) -> None:
+        for draft in ({"files": None}, {"objective": None}):
+            result = call_tool("memory_task_packet_draft", {"cwd": str(self.root), "draft": draft})
+            self.assertEqual("invalid_input", result["error"]["code"])
 
     def test_backwards_link_is_rolled_back(self) -> None:
         with self.assertRaises(ValueError):
