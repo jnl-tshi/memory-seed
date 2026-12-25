@@ -702,7 +702,11 @@ def _run_rules(args: argparse.Namespace, cwd: Path) -> int:
 
     command = args.rules_command
     if command == "init":
-        created = rules.init_register(cwd)
+        try:
+            created = rules.init_register(cwd)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
         print("\n".join(f"Created {path}" for path in created) if created else "Register already present.")
         return 0
     if command == "check":

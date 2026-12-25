@@ -149,7 +149,8 @@ def render_task_packet(packet: Mapping[str, Any], packet_path: str, *, handoff: 
             "",
             "## Business rules",
             "",
-            "These say what the product does. A business rule wins over this brief; report the conflict.",
+            "These say what the product does. A confirmed business rule wins over this brief; report the conflict.",
+            "A rule with another status is not agreed yet: it does not override the brief; report a difference.",
             "If a rule and an ADR conflict, stop the dependent work and report it.",
         ]
         for rule in packet["business_rules"]:

@@ -9630,6 +9630,10 @@ def session_prepare_pr_branch(
             result.issues.append(f"git merge failed without starting a merge: {merge_out or '(no output)'}")
             return result
         # Already up to date with base: nothing to rewrite or commit.
+        duplicates = _merged_rule_id_issues(root)
+        if duplicates:
+            result.issues.extend(duplicates)
+            return result
         result.ready = True
         result.changed = False
         result.branch_head = _resolve_commit(root, "HEAD")

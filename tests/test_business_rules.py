@@ -271,3 +271,111 @@ def test_cli_and_mcp_share_one_validator(project, monkeypatch, capsys):
     capsys.readouterr()
     assert main(["rules", "show", "BR-001"]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "proposed"
+
+
+def test_adopt_keeps_a_readme_the_project_wrote(project):
+    rules.init_register(project)
+    readme = project / ".memory-seed" / "rules" / "README.md"
+    readme.write_text("# Ours\n\nLocal notes.\n", encoding="utf-8")
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    (old / "README.md").write_text("# Theirs\n", encoding="utf-8")
+    (old / "visits.md").write_text(_rule(1), encoding="utf-8")
+    assert rules.adopt_register(project, "docs/rules").issues
+    assert "Local notes." in readme.read_text("utf-8") and old.is_dir()
+
+
+def test_adopt_moves_nothing_when_a_link_is_broken(project):
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    (old / "visits.md").write_text(_rule(1, extra="- **ADR:** [x](missing.md)"), encoding="utf-8")
+    assert any("broken link" in issue for issue in rules.adopt_register(project, "docs/rules", dry_run=True).issues)
+    assert rules.adopt_register(project, "docs/rules").issues
+    assert (old / "visits.md").is_file()
+
+
+def test_adopt_lists_relative_links_into_the_old_folder(project):
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    (old / "visits.md").write_text(_rule(1), encoding="utf-8")
+    (project / "docs" / "overview.md").write_text("[v](rules/visits.md)\n", encoding="utf-8")
+    _repo(project)
+    assert rules.adopt_register(project, "docs/rules", dry_run=True).inbound == ["docs/overview.md"]
+
+
+def test_reversed_index_markers_leave_the_readme_alone(project):
+    rules.init_register(project)
+    readme = project / ".memory-seed" / "rules" / "README.md"
+    text = f"{rules.INDEX_END}\n{rules.INDEX_START}\n\n## Owner notes\n"
+    readme.write_text(text, encoding="utf-8")
+    assert rules.write_index(project) is False
+    assert readme.read_text("utf-8") == text
+    assert any("markers" in warning for warning in rules.check_rules(project).warnings)
+
+
+def test_concurrent_proposals_keep_every_rule(project):
+    from concurrent.futures import ThreadPoolExecutor
+
+    _register(project, _rule(1))
+
+    def propose(index):
+        return rules.propose_rule(project, area="visits", title=f"T{index}", rule="R", source="S",
+                                  owner="team", by="claude")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(propose, range(6)))
+    assert len({result.rule_id for result in results}) == 6
+    assert len(rules.load_rules(project)) == 7
+
+
+def test_a_repeated_field_is_an_error_and_blocks_a_status_change(project):
+    _register(project, _rule(1, status="proposed", extra="- **Status:** proposed"))
+    assert any("appears twice" in error for error in rules.check_rules(project).errors)
+    result = rules.change_status(project, action="confirm", rule_id="BR-001",
+                                 decision=f"{ENTRY_ID}:d1", by="JNL")
+    assert not result.ok
+
+
+def test_an_id_in_two_files_never_reaches_a_packet(project):
+    _register(project, _rule(1, status="withdrawn"), name="a.md")
+    (project / ".memory-seed" / "rules" / "b.md").write_text(_rule(1), encoding="utf-8")
+    with pytest.raises(TaskPacketValidationError):
+        _materialize_business_rules({"business_rules": ["BR-001"]}, project)
+
+
+def test_an_adr_anchor_must_be_in_the_file_it_names(project):
+    _register(project, _rule(1))
+    (project / ".memory-seed" / "rules" / "billing.md").write_text(_rule(2), encoding="utf-8")
+    (project / ".memory-seed" / "decisions").mkdir()
+    (project / ".memory-seed" / "decisions" / "adr_x.md").write_text(
+        '{"replacement_ref": ".memory-seed/rules/billing.md#br-001"}\n', encoding="utf-8")
+    assert any("billing.md#br-001" in error for error in rules.check_rules(project).errors)
+
+
+def test_a_comment_is_not_a_test_title(project):
+    _register(project, _rule(1))
+    (project / "tests").mkdir()
+    (project / "tests" / "test_x.py").write_text("def test_checkout():  # see BR-001\n    pass\n", encoding="utf-8")
+    assert rules.trace_rules(project)["without_test_title"] == ["BR-001"]
+
+
+def test_a_legacy_runtime_gets_no_register(tmp_path):
+    (tmp_path / ".AGENTS" / "sessions").mkdir(parents=True)
+    with pytest.raises(ValueError):
+        rules.init_register(tmp_path)
+    assert not (tmp_path / ".memory-seed").exists()
+
+
+@pytest.mark.integration
+def test_prepare_pr_refuses_duplicate_ids_when_already_up_to_date(project):
+    from memory_seed.core import session_prepare_pr_branch
+
+    _register(project, _rule(1))
+    _repo(project)
+    _git(project, "checkout", "-qb", "feature")
+    (project / ".memory-seed" / "rules" / "a.md").write_text(_rule(1), encoding="utf-8")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-qm", "a")
+    result = session_prepare_pr_branch(project, branch="feature")
+    assert not result.ready
+    assert any("BR-001 is defined twice" in issue for issue in result.issues)

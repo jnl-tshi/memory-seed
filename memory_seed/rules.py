@@ -11,11 +11,18 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
-from .core import _project_config_path, _replace_top_level_block, resolve_runtime
+from .core import (
+    LEGACY_MEMORY_DIR_NAME,
+    _project_config_path,
+    _replace_top_level_block,
+    resolve_runtime,
+)
 from .text_files import write_text_file
 
 RULES_DIR_NAME = "rules"
@@ -38,6 +45,8 @@ _TITLE_LINE_RES = (
     re.compile(r"^\s*class\s+Test\w*"),
     re.compile(r"""^\s*(?:test|it|describe)(?:\.\w+)*\s*\(\s*['"`]"""),
 )
+# Code up to a trailing comment; a "#" or "//" inside a string stays.
+_CODE_RE = re.compile(r"""^(?:[^'"`#/]|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|/(?!/))*""")
 _BRIEF_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Rules(?::\*\*|\*\*:|:)\s*(.*)$", re.IGNORECASE)
 _SKIP_DIRS = {"node_modules", ".git", "__pycache__", "dist", "build", ".venv"}
 _MAX_TEST_FILE_BYTES = 1_000_000
@@ -73,6 +82,7 @@ class Rule:
     line: int
     fields: Mapping[str, str]
     anchors: tuple[str, ...] = ()
+    repeated: tuple[str, ...] = ()
 
     @property
     def number(self) -> int:
@@ -119,7 +129,8 @@ def parse_rules_text(text: str, path: Path) -> list[Rule]:
     def close() -> None:
         if current is not None:
             rules.append(Rule(current["id"], current["title"], path, current["line"],
-                              current["fields"], tuple(current["anchors"])))
+                              current["fields"], tuple(current["anchors"]),
+                              tuple(current["repeated"])))
 
     for number, line in enumerate(text.splitlines(), start=1):
         if line.lstrip().startswith("```"):
@@ -138,7 +149,7 @@ def parse_rules_text(text: str, path: Path) -> list[Rule]:
             close()
             anchors = [value for value in (pending_anchor, heading.group(3)) if value]
             current = {"id": heading.group(1), "title": heading.group(2), "line": number,
-                       "fields": {}, "anchors": anchors}
+                       "fields": {}, "anchors": anchors, "repeated": []}
             pending_anchor, last_field = None, None
             continue
         if line.startswith("#"):
@@ -150,6 +161,8 @@ def parse_rules_text(text: str, path: Path) -> list[Rule]:
         match = _FIELD_RE.match(line)
         if match:
             last_field = match.group(1).strip()
+            if last_field in current["fields"]:
+                current["repeated"].append(last_field)
             current["fields"][last_field] = match.group(2).strip()
         elif last_field and line.startswith("  ") and line.strip():
             current["fields"][last_field] += "\n" + line.strip()
@@ -224,6 +237,25 @@ def check_rules(cwd: str | Path = ".", *, base: str | None = None) -> RulesRepor
     rules = load_rules(cwd)
     by_id = {rule.id: rule for rule in rules}
     report.errors.extend(duplicate_id_issues(cwd))
+    _check_entries(rules, by_id, root, report)
+
+    for path in _rule_files(directory):
+        for match in _LINK_RE.finditer(path.read_text(encoding="utf-8-sig")):
+            target = _local_link_target(path, match.group(2))
+            if target is not None and not target.exists():
+                report.errors.append(f"{_relative(path, root)}: broken link {match.group(2)}")
+
+    _check_adr_references(runtime.memory_dir, root, by_id, report)
+    if index_is_stale(cwd):
+        report.warnings.append("rule index is stale; run `memory-seed rules index`")
+    if _index_markers_broken(cwd):
+        report.warnings.append("README index markers are incomplete or out of order; the index is not written")
+    if base is not None:
+        _check_against_base(root, directory, base, by_id, report)
+    return report
+
+
+def _check_entries(rules: Sequence[Rule], by_id: Mapping[str, Rule], root: Path, report: RulesReport) -> None:
     for rule in rules:
         where = f"{rule.id} ({_relative(rule.path, root)}:{rule.line})"
         if not RULE_ID_RE.match(rule.id):
@@ -232,6 +264,8 @@ def check_rules(cwd: str | Path = ".", *, base: str | None = None) -> RulesRepor
         for anchor in rule.anchors:
             if anchor != rule.id.lower():
                 report.errors.append(f"{where}: anchor '{anchor}' does not match the ID")
+        for name in rule.repeated:
+            report.errors.append(f"{where}: field {name} appears twice")
         for name in REQUIRED_FIELDS:
             if not rule.fields.get(name):
                 report.errors.append(f"{where}: missing field {name}")
@@ -256,19 +290,6 @@ def check_rules(cwd: str | Path = ".", *, base: str | None = None) -> RulesRepor
         if rule.status == "confirmed" and source and _UNNAMED_SOURCE_RE.search(source):
             report.warnings.append(f"{where}: confirmed without a named source")
 
-    for path in _rule_files(directory):
-        for match in _LINK_RE.finditer(path.read_text(encoding="utf-8-sig")):
-            target = _local_link_target(path, match.group(2))
-            if target is not None and not target.exists():
-                report.errors.append(f"{_relative(path, root)}: broken link {match.group(2)}")
-
-    _check_adr_references(runtime.memory_dir, root, by_id, report)
-    if index_is_stale(cwd):
-        report.warnings.append("rule index is stale; run `memory-seed rules index`")
-    if base is not None:
-        _check_against_base(root, directory, base, by_id, report)
-    return report
-
 
 def _check_adr_references(memory_dir: Path, root: Path, by_id: Mapping[str, Rule], report: RulesReport) -> None:
     prefix = _relative(memory_dir / RULES_DIR_NAME, root) + "/"
@@ -276,8 +297,11 @@ def _check_adr_references(memory_dir: Path, root: Path, by_id: Mapping[str, Rule
         text = path.read_text(encoding="utf-8-sig")
         for ref in re.findall(r'"replacement_ref"\s*:\s*"([^"]+)"', text):
             file_part, _, anchor = ref.partition("#")
-            if file_part.startswith(prefix) and anchor and anchor.upper() not in by_id:
-                report.errors.append(f"{_relative(path, root)}: replacement_ref names an unknown rule anchor #{anchor}")
+            if not (file_part.startswith(prefix) and anchor):
+                continue
+            rule = by_id.get(anchor.upper())
+            if rule is None or _relative(rule.path, root) != file_part:
+                report.errors.append(f"{_relative(path, root)}: replacement_ref names an unknown rule anchor {file_part}#{anchor}")
         unknown = sorted({f"BR-{number}" for number in re.findall(r"\bBR-(\d{3,})\b", text)} - set(by_id))
         if unknown:
             report.warnings.append(f"{_relative(path, root)}: cites unknown rules {', '.join(unknown)}")
@@ -341,11 +365,19 @@ def _indexed_readme(cwd: str | Path) -> tuple[Path, str, str] | None:
     if not readme.is_file():
         return None
     text = readme.read_text(encoding="utf-8-sig")
-    if INDEX_START not in text or INDEX_END not in text:
+    before, start, rest = text.partition(INDEX_START)
+    _, end, after = rest.partition(INDEX_END)
+    if not (start and end):
         return None
-    before, _, rest = text.partition(INDEX_START)
-    after = rest.partition(INDEX_END)[2]
     return readme, text, f"{before}{INDEX_START}\n{render_index(cwd)}\n{INDEX_END}{after}"
+
+
+def _index_markers_broken(cwd: str | Path) -> bool:
+    readme = rules_dir(cwd) / "README.md"
+    if not readme.is_file():
+        return False
+    text = readme.read_text(encoding="utf-8-sig")
+    return (INDEX_START in text or INDEX_END in text) and _indexed_readme(cwd) is None
 
 
 def index_is_stale(cwd: str | Path = ".") -> bool:
@@ -392,8 +424,13 @@ def test_paths(cwd: str | Path = ".") -> list[str]:
     return [item.strip().strip("\"'") for item in re.findall(r"-[ \t]+(.*)", match.group(1))]
 
 
+_LEGACY_MESSAGE = f"this project still uses {LEGACY_MEMORY_DIR_NAME}/; run `memory-seed update` before adding rules"
+
+
 def init_register(cwd: str | Path = ".") -> list[str]:
     runtime = resolve_runtime(cwd)
+    if runtime.memory_dir.name == LEGACY_MEMORY_DIR_NAME:
+        raise ValueError(_LEGACY_MESSAGE)
     directory = runtime.memory_dir / RULES_DIR_NAME
     created: list[str] = []
     directory.mkdir(parents=True, exist_ok=True)
@@ -423,6 +460,9 @@ def adopt_register(cwd: str | Path, source: str, *, dry_run: bool = False) -> Ad
     root = runtime.workspace_root.resolve()
     directory = root / runtime.memory_dir.name / RULES_DIR_NAME
     result = AdoptResult()
+    if runtime.memory_dir.name == LEGACY_MEMORY_DIR_NAME:
+        result.issues.append(_LEGACY_MESSAGE)
+        return result
     origin = (root / source).resolve()
     if not origin.is_relative_to(root) or not origin.is_dir() or origin == directory:
         result.issues.append(f"source must be a folder inside the project: {source}")
@@ -434,7 +474,11 @@ def adopt_register(cwd: str | Path, source: str, *, dry_run: bool = False) -> Ad
     if load_rules(cwd):
         result.issues.append("the register already has rules; adopt only fills an empty register")
         return result
-    clashes = [path.name for path in files if (directory / path.name).exists() and path.name != "README.md"]
+    clashes = [
+        path.name for path in files
+        if (directory / path.name).exists()
+        and not (path.name == "README.md" and _is_template(directory / path.name))
+    ]
     if clashes:
         result.issues.append(f"already present in the register: {', '.join(clashes)}")
         return result
@@ -455,11 +499,11 @@ def adopt_register(cwd: str | Path, source: str, *, dry_run: bool = False) -> Ad
         return _LINK_RE.sub(swap, text)
 
     rewritten = {new: rewrite(old, new, old.read_text(encoding="utf-8-sig")) for old, new in moving.items()}
+    result.issues = _adopt_issues(rewritten, moving, root)
+    if result.issues:
+        return result
     result.moved = [f"{_relative(old, root)} -> {_relative(new, root)}" for old, new in moving.items()]
-    old_prefix = _relative(origin, root)
-    code, listing = _git(root, "grep", "-I", "-l", "-F", "--", old_prefix)
-    if code == 0:
-        result.inbound = [name for name in listing.splitlines() if (root / name).resolve() not in moving]
+    result.inbound = _inbound_files(root, origin, moving)
     if dry_run:
         return result
 
@@ -472,6 +516,54 @@ def adopt_register(cwd: str | Path, source: str, *, dry_run: bool = False) -> Ad
         origin.rmdir()
     _record_opt_in(root)
     return result
+
+
+def _is_template(readme: Path) -> bool:
+    """A README nobody has written in; only the generated index may differ."""
+    def bare(text: str) -> str:
+        before, _, rest = text.partition(INDEX_START)
+        return (before + rest.partition(INDEX_END)[2]).strip()
+
+    return bare(readme.read_text(encoding="utf-8-sig")) == bare(README_TEMPLATE)
+
+
+def _adopt_issues(rewritten: Mapping[Path, str], moving: Mapping[Path, Path], root: Path) -> list[str]:
+    """What the register check would report as an error, found before anything moves."""
+    parsed = [rule for new, text in rewritten.items() for rule in parse_rules_text(text, new)]
+    by_id: dict[str, Rule] = {}
+    report = RulesReport()
+    for rule in parsed:
+        if rule.id in by_id:
+            report.errors.append(f"{rule.id} is defined twice")
+        by_id[rule.id] = rule
+    _check_entries(parsed, by_id, root, report)
+    for new, text in rewritten.items():
+        for match in _LINK_RE.finditer(text):
+            target = _local_link_target(new, match.group(2))
+            if target is None or target in rewritten:
+                continue
+            if target in moving or not target.exists():
+                report.errors.append(f"{new.name}: broken link {match.group(2)}")
+    return report.errors
+
+
+def _inbound_files(root: Path, origin: Path, moving: Mapping[Path, Path]) -> list[str]:
+    """Files that name the old folder, or link into it relatively."""
+    found: set[str] = set()
+    code, listing = _git(root, "grep", "-I", "-l", "-F", "--", _relative(origin, root))
+    if code == 0:
+        found.update(listing.splitlines())
+    code, listing = _git(root, "ls-files", "-z", "--", "*.md")
+    for name in listing.split("\0") if code == 0 else []:
+        path = root / name
+        if not name or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        for match in _LINK_RE.finditer(text):
+            target = _local_link_target(path, match.group(2))
+            if target == origin or target in moving:
+                found.add(name)
+    return sorted(name for name in found if (root / name).resolve() not in moving)
 
 
 # --- writes ----------------------------------------------------------------
@@ -488,6 +580,26 @@ class RuleWrite:
 def _clean(value: str | None) -> str:
     # One field is one line: a newline could otherwise forge a field or a rule.
     return " ".join((value or "").split())
+
+
+@contextmanager
+def _write_lock(directory: Path) -> Iterator[None]:
+    """One writer at a time, so two commands cannot take one ID or drop an entry."""
+    lock = directory / ".lock"
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except (FileExistsError, PermissionError):
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"another rules command holds {lock}; delete it if none is running")
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        os.close(handle)
+        lock.unlink(missing_ok=True)
 
 
 def propose_rule(
@@ -512,6 +624,16 @@ def propose_rule(
         return RuleWrite(False, issues=[f"{name} is required" for name in missing])
     if not re.match(r"^[a-z0-9][a-z0-9-]{0,63}$", area) or area == "readme":
         return RuleWrite(False, issues=["area must be a lowercase file name such as 'visits'"])
+    try:
+        with _write_lock(directory):
+            return _append_proposal(cwd, directory, area, values, stories, scenarios)
+    except TimeoutError as exc:
+        return RuleWrite(False, issues=[str(exc)])
+
+
+def _append_proposal(
+    cwd: str | Path, directory: Path, area: str, values: Mapping[str, str], stories: str, scenarios: str
+) -> RuleWrite:
     number = max((item.number for item in load_rules(cwd) if RULE_ID_RE.match(item.id)), default=0) + 1
     rule_id = f"BR-{number:03d}"
     path = directory / f"{area}.md"
@@ -581,10 +703,25 @@ def change_status(
     reason: str = "",
 ) -> RuleWrite:
     """``confirm``, ``replace`` or ``withdraw`` one rule, on a recorded decision."""
+    directory = rules_dir(cwd)
+    if not directory.is_dir():
+        return RuleWrite(False, rule_id, issues=["no business rules register"])
+    try:
+        with _write_lock(directory):
+            return _change_status(cwd, action, rule_id, decision, by, source, successor, reason)
+    except TimeoutError as exc:
+        return RuleWrite(False, rule_id, issues=[str(exc)])
+
+
+def _change_status(
+    cwd: str | Path, action: str, rule_id: str, decision: str, by: str, source: str, successor: str, reason: str
+) -> RuleWrite:
     matches = [rule for rule in load_rules(cwd) if rule.id == rule_id]
     if len(matches) != 1:
         return RuleWrite(False, rule_id, issues=[f"{rule_id} must name exactly one rule (found {len(matches)})"])
     rule = matches[0]
+    if rule.repeated:
+        return RuleWrite(False, rule_id, issues=[f"{rule_id}: field {rule.repeated[0]} appears twice; fix it first"])
     by, source, reason = _clean(by), _clean(source), _clean(reason)
     issues = [] if by else ["by (who confirmed the change) is required"]
     issues.extend(_decision_issues(cwd, decision))
@@ -647,11 +784,14 @@ def brief_rule_ids(text: str) -> list[str] | None:
 
 
 def rule_reference_issues(cwd: str | Path, ids: Iterable[str]) -> RulesReport:
-    by_id = {rule.id: rule for rule in load_rules(cwd)}
+    rules = load_rules(cwd)
+    by_id = {rule.id: rule for rule in rules}
     report = RulesReport()
     for rule_id in ids:
         rule = by_id.get(rule_id)
-        if rule is None:
+        if sum(item.id == rule_id for item in rules) > 1:
+            report.errors.append(f"{rule_id} is defined twice in the register")
+        elif rule is None:
             report.errors.append(f"{rule_id} is not in the register")
         elif rule.successor:
             report.errors.append(f"{rule_id} is replaced by {rule.successor}")
@@ -709,8 +849,13 @@ def trace_rules(cwd: str | Path = ".", *, ids: Sequence[str] | None = None) -> d
                 hits = {f"BR-{value}" for value in _MENTION_RE.findall(line)} & wanted
                 if not hits:
                     continue
-                kind = "titles" if any(pattern.match(line) for pattern in _TITLE_LINE_RES) else "mentions"
+                is_title = any(pattern.match(line) for pattern in _TITLE_LINE_RES)
+                named = line
+                if is_title and path.suffix != ".feature":
+                    named = _CODE_RE.match(line).group(0)
+                in_title = {f"BR-{value}" for value in _MENTION_RE.findall(named)} if is_title else set()
                 for rule_id in hits:
+                    kind = "titles" if rule_id in in_title else "mentions"
                     found[rule_id][kind].append(f"{_relative(path, root)}:{number}")
     ordered = {rule_id: found[rule_id] for rule_id in sorted(found, key=lambda value: (len(value), value))}
     return {
