@@ -389,7 +389,9 @@ def test_malformed_markers_keep_a_readme(project, text):
     rules.init_register(project)
     readme = project / ".memory-seed" / "rules" / "README.md"
     readme.write_text(text, encoding="utf-8")
-    assert rules.write_index(project) is False
+    rules.write_index(project)
+    assert "## Owner notes" in readme.read_text("utf-8")
+    text = readme.read_text("utf-8")
     old = project / "docs" / "rules"
     old.mkdir(parents=True)
     (old / "README.md").write_text("# Incoming\n", encoding="utf-8")
@@ -464,4 +466,54 @@ def test_a_block_comment_is_not_a_test_title(project):
     _register(project, _rule(1))
     (project / "tests").mkdir()
     (project / "tests" / "a.js").write_text('it("checkout", () => {}); /* BR-001 */\n', encoding="utf-8")
+    assert rules.trace_rules(project)["without_test_title"] == ["BR-001"]
+
+
+@pytest.mark.parametrize("intro", [f"Use `{rules.INDEX_START}`.", f"```\n{rules.INDEX_START}\n```"])
+def test_a_marker_shown_as_code_does_not_delimit_the_index(project, intro):
+    rules.init_register(project)
+    readme = project / ".memory-seed" / "rules" / "README.md"
+    text = f"{intro}\n\n## Owner notes\n\n{rules.INDEX_END}\n"
+    readme.write_text(text, encoding="utf-8")
+    assert rules.write_index(project) is False
+    assert readme.read_text("utf-8") == text
+
+
+def test_confirm_leaves_fenced_examples_whole(project):
+    example = "  ```\n  keep\n  ```\n"
+    tail = "```\n- **Example:** keep\n```\n"
+    entry = _rule(1, status="proposed", extra=tail).replace("- **Status:** proposed\n", "- **Status:** proposed\n" + example)
+    _register(project, entry)
+    assert rules.change_status(project, action="confirm", rule_id="BR-001",
+                               decision=f"{ENTRY_ID}:d1", by="JNL").ok
+    text = (project / ".memory-seed" / "rules" / "visits.md").read_text("utf-8")
+    assert example in text and tail in text
+    assert "Confirmed" in rules.find_rule(project, "BR-001").fields
+
+
+def test_adopt_checks_adr_anchors_before_moving(project):
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    (old / "visits.md").write_text(_rule(1), encoding="utf-8")
+    (project / ".memory-seed" / "decisions").mkdir()
+    (project / ".memory-seed" / "decisions" / "adr_x.md").write_text(
+        '{"replacement_ref": ".MEMORY-SEED/rules/visits.md#br-002"}\n', encoding="utf-8")
+    assert rules.adopt_register(project, "docs/rules").issues
+    assert old.is_dir()
+
+
+def test_adopt_ignores_code_and_reads_bracketed_references(project):
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    (old / "visits.md").write_text(_rule(1) + "```\n[v]: example-only.md\n```\n", encoding="utf-8")
+    (project / "docs" / "overview.md").write_text("[r][v]\n\n[v]: <rules/visits.md#br-001>\n", encoding="utf-8")
+    _repo(project)
+    preview = rules.adopt_register(project, "docs/rules", dry_run=True)
+    assert preview.issues == [] and preview.inbound == ["docs/overview.md"]
+
+
+def test_a_commented_out_test_is_not_a_title(project):
+    _register(project, _rule(1))
+    (project / "tests").mkdir()
+    (project / "tests" / "a.js").write_text('/*\nit("BR-001", () => {});\n*/\n', encoding="utf-8")
     assert rules.trace_rules(project)["without_test_title"] == ["BR-001"]

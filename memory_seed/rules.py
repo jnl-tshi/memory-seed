@@ -48,6 +48,11 @@ _TITLE_LINE_RES = (
 )
 # Code up to a trailing comment; a "#" or "//" inside a string stays.
 _CODE_RE = re.compile(r"""^(?:[^'"`#/]|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|/(?![/*]))*""")
+_C_STYLE_SUFFIXES = {".js", ".jsx", ".ts", ".tsx", ".java", ".cs", ".go", ".kt", ".swift", ".rs", ".php", ".c", ".cpp"}
+# Strings and line comments are kept (group 1); block comments are blanked.
+_BLOCK_COMMENT_RE = re.compile(
+    r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|//[^\n]*)|/\*.*?\*/""", re.DOTALL
+)
 _BRIEF_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Rules(?::\*\*|\*\*:|:)\s*(.*)$", re.IGNORECASE)
 _SKIP_DIRS = {"node_modules", ".git", "__pycache__", "dist", "build", ".venv"}
 _MAX_TEST_FILE_BYTES = 1_000_000
@@ -73,6 +78,39 @@ Commands: `memory-seed rules propose | confirm | replace | withdraw | check | tr
 {INDEX_START}
 {INDEX_END}
 """
+
+
+def _fenced_lines(lines: Sequence[str]) -> list[bool]:
+    """True for each line of a code fence, its delimiters included."""
+    mask, fenced = [], False
+    for line in lines:
+        delimiter = line.lstrip().startswith("```")
+        mask.append(fenced or delimiter)
+        fenced ^= delimiter
+    return mask
+
+
+def _mask_code(text: str) -> str:
+    """Blank fenced blocks and inline code, keeping every character position."""
+    lines = text.splitlines(keepends=True)
+    masked = []
+    for line, fenced in zip(lines, _fenced_lines(lines)):
+        body = line.rstrip("\r\n")
+        if fenced:
+            body = " " * len(body)
+        else:
+            body = re.sub(r"`[^`]*`", lambda found: " " * len(found.group()), body)
+        masked.append(body + line[len(line.rstrip("\r\n")):])
+    return "".join(masked)
+
+
+def _links(text: str) -> Iterator[re.Match[str]]:
+    """Live links and reference definitions; examples in code are not links."""
+    masked = _mask_code(text)
+    for found in _LINK_RE.finditer(masked):
+        match = _LINK_RE.match(text, found.start())
+        if match:
+            yield match
 
 
 @dataclass(frozen=True)
@@ -220,7 +258,8 @@ def duplicate_id_issues(cwd: str | Path = ".") -> list[str]:
 
 
 def _local_link_target(source: Path, target: str) -> Path | None:
-    if target.startswith(("#", "<")) or re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE):
+    target = target.removeprefix("<").removesuffix(">")
+    if target.startswith("#") or re.match(r"^[a-z][a-z0-9+.-]*:", target, re.IGNORECASE):
         return None
     path_text = target.partition("#")[0]
     return Path(os.path.normpath(source.parent / path_text.replace("%20", " "))) if path_text else None
@@ -241,7 +280,7 @@ def check_rules(cwd: str | Path = ".", *, base: str | None = None) -> RulesRepor
     _check_entries(rules, by_id, root, report)
 
     for path in _rule_files(directory):
-        for match in _LINK_RE.finditer(path.read_text(encoding="utf-8-sig")):
+        for match in _links(path.read_text(encoding="utf-8-sig")):
             target = _local_link_target(path, match.group(2))
             if target is not None and not target.exists():
                 report.errors.append(f"{_relative(path, root)}: broken link {match.group(2)}")
@@ -299,7 +338,7 @@ def _check_adr_references(memory_dir: Path, root: Path, by_id: Mapping[str, Rule
         for ref in re.findall(r'"replacement_ref"\s*:\s*"([^"]+)"', text):
             file_part, _, anchor = ref.partition("#")
             file_part = posixpath.normpath(file_part.replace("\\", "/"))
-            if not (file_part.startswith(prefix) and anchor):
+            if not (file_part.casefold().startswith(prefix.casefold()) and anchor):
                 continue
             rule = by_id.get(anchor.upper())
             if rule is None or _relative(rule.path, root) != file_part:
@@ -364,11 +403,15 @@ def render_index(cwd: str | Path = ".") -> str:
 
 def _split_index(text: str) -> tuple[str, str] | None:
     """The text around the generated block, only when exactly one pair marks it."""
-    if text.count(INDEX_START) != 1 or text.count(INDEX_END) != 1:
+    masked = _mask_code(text)
+    found = [
+        list(re.finditer(rf"^{re.escape(marker)}(?=[ \t\r]*$)", masked, re.MULTILINE))
+        for marker in (INDEX_START, INDEX_END)
+    ]
+    if any(len(matches) != 1 for matches in found):
         return None
-    before, _, rest = text.partition(INDEX_START)
-    _, end, after = rest.partition(INDEX_END)
-    return (before, after) if end else None
+    start, end = found[0][0], found[1][0]
+    return (text[:start.start()], text[end.end():]) if start.end() <= end.start() else None
 
 
 def _indexed_readme(cwd: str | Path) -> tuple[Path, str, str] | None:
@@ -398,6 +441,15 @@ def index_is_stale(cwd: str | Path = ".") -> bool:
 
 def write_index(cwd: str | Path = ".") -> bool:
     """Refresh the generated block; returns False when the README has none."""
+    directory = rules_dir(cwd)
+    if not directory.is_dir():
+        return False
+    with _write_lock(directory):
+        return _refresh_index(cwd)
+
+
+def _refresh_index(cwd: str | Path) -> bool:
+    """``write_index`` for a caller that already holds the lock."""
     found = _indexed_readme(cwd)
     if found is None:
         return False
@@ -511,19 +563,26 @@ def _adopt(cwd: str | Path, source: str, *, dry_run: bool) -> AdoptResult:
 
     def rewrite(old: Path, new: Path, text: str) -> str:
         def swap(match: re.Match[str]) -> str:
-            raw = match.group(2)
+            raw = match.group(2).removeprefix("<").removesuffix(">")
             target = _local_link_target(old, raw)
             if target is None:
                 return match.group(0)
             target = directory if target == origin else moving.get(target, target)
             relative = Path(os.path.relpath(target, new.parent)).as_posix().replace(" ", "%20")
             _, hash_mark, anchor = raw.partition("#")
-            return f"{match.group(1)}{relative}{hash_mark}{anchor}{match.group(3)}"
+            link = f"{relative}{hash_mark}{anchor}"
+            if match.group(2).startswith("<"):
+                link = f"<{link}>"
+            return f"{match.group(1)}{link}{match.group(3)}"
 
-        return _LINK_RE.sub(swap, text)
+        pieces, last = [], 0
+        for match in _links(text):
+            pieces += [text[last:match.start()], swap(match)]
+            last = match.end()
+        return "".join([*pieces, text[last:]])
 
     rewritten = {new: rewrite(old, new, old.read_text(encoding="utf-8-sig")) for old, new in moving.items()}
-    result.issues = _adopt_issues(rewritten, moving, root)
+    result.issues = _adopt_issues(rewritten, moving, root, runtime.memory_dir)
     if result.issues:
         return result
     result.moved = [f"{_relative(old, root)} -> {_relative(new, root)}" for old, new in moving.items()]
@@ -551,7 +610,9 @@ def _is_template(readme: Path) -> bool:
     return bare(readme.read_text(encoding="utf-8-sig")) == bare(README_TEMPLATE)
 
 
-def _adopt_issues(rewritten: Mapping[Path, str], moving: Mapping[Path, Path], root: Path) -> list[str]:
+def _adopt_issues(
+    rewritten: Mapping[Path, str], moving: Mapping[Path, Path], root: Path, memory_dir: Path
+) -> list[str]:
     """What the register check would report as an error, found before anything moves."""
     parsed = [rule for new, text in rewritten.items() for rule in parse_rules_text(text, new)]
     by_id: dict[str, Rule] = {}
@@ -561,8 +622,9 @@ def _adopt_issues(rewritten: Mapping[Path, str], moving: Mapping[Path, Path], ro
             report.errors.append(f"{rule.id} is defined twice")
         by_id[rule.id] = rule
     _check_entries(parsed, by_id, root, report)
+    _check_adr_references(memory_dir, root, by_id, report)
     for new, text in rewritten.items():
-        for match in _LINK_RE.finditer(text):
+        for match in _links(text):
             target = _local_link_target(new, match.group(2))
             if target is None or target in rewritten or target == new.parent:
                 continue
@@ -583,7 +645,7 @@ def _inbound_files(root: Path, origin: Path, moving: Mapping[Path, Path]) -> lis
         if not name or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8-sig", errors="replace")
-        for match in _LINK_RE.finditer(text):
+        for match in _links(text):
             target = _local_link_target(path, match.group(2))
             if target == origin or target in moving:
                 found.add(name)
@@ -677,7 +739,7 @@ def _append_proposal(
         if _clean(value):
             entry.append(f"- **{label}:** {_clean(value)}")
     write_text_file(path, text.rstrip("\n") + "\n\n" + "\n".join(entry) + "\n")
-    write_index(cwd)
+    _refresh_index(cwd)
     return RuleWrite(True, rule_id, _relative(path, resolve_runtime(cwd).workspace_root))
 
 
@@ -706,19 +768,16 @@ def _set_fields(rule: Rule, updates: Mapping[str, str]) -> None:
     block = lines[start:end]
     for name, value in updates.items():
         line = f"- **{name}:** {value}"
-        found, fenced = None, False
-        for i, text in enumerate(block):
-            if text.lstrip().startswith("```"):
-                fenced = not fenced
-            elif not fenced and (m := _FIELD_RE.match(text)) and m.group(1).strip() == name:
-                found = i
-                break
+        fenced = _fenced_lines(block)
+        found = next((i for i, text in enumerate(block)
+                      if not fenced[i] and (m := _FIELD_RE.match(text)) and m.group(1).strip() == name), None)
         if found is None:
-            last = max((i for i, text in enumerate(block) if text.startswith(("- **", "  "))), default=0)
+            last = max((i for i, text in enumerate(block)
+                        if not fenced[i] and text.startswith(("- **", "  "))), default=0)
             block.insert(last + 1, line)
             continue
         stop = found + 1
-        while stop < len(block) and block[stop].startswith("  ") and block[stop].strip():
+        while stop < len(block) and not fenced[stop] and block[stop].startswith("  ") and block[stop].strip():
             stop += 1
         block[found:stop] = [line]
     write_text_file(rule.path, "\n".join(lines[:start] + block + lines[end:]) + "\n")
@@ -787,7 +846,7 @@ def _change_status(
     if issues:
         return RuleWrite(False, rule_id, issues=issues)
     _set_fields(rule, updates)
-    write_index(cwd)
+    _refresh_index(cwd)
     return RuleWrite(True, rule_id, _relative(rule.path, resolve_runtime(cwd).workspace_root))
 
 
@@ -880,14 +939,19 @@ def trace_rules(cwd: str | Path = ".", *, ids: Sequence[str] | None = None) -> d
                 text = path.read_text(encoding="utf-8-sig")
             except (OSError, UnicodeError):
                 continue
-            for number, line in enumerate(text.splitlines(), start=1):
+            code = text
+            if path.suffix in _C_STYLE_SUFFIXES:
+                code = _BLOCK_COMMENT_RE.sub(
+                    lambda found: found.group(1) or re.sub(r"[^\n]", " ", found.group()), text
+                )
+            for number, (line, live) in enumerate(zip(text.splitlines(), code.splitlines()), start=1):
                 hits = {f"BR-{value}" for value in _MENTION_RE.findall(line)} & wanted
                 if not hits:
                     continue
-                is_title = any(pattern.match(line) for pattern in _TITLE_LINE_RES)
-                named = line
+                is_title = any(pattern.match(live) for pattern in _TITLE_LINE_RES)
+                named = live
                 if is_title and path.suffix != ".feature":
-                    named = _CODE_RE.match(line).group(0)
+                    named = _CODE_RE.match(live).group(0)
                 in_title = {f"BR-{value}" for value in _MENTION_RE.findall(named)} if is_title else set()
                 for rule_id in hits:
                     kind = "titles" if rule_id in in_title else "mentions"
