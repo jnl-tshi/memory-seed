@@ -157,6 +157,17 @@ skills:
       - only listing current worktrees with no cleanup assessment or recommendation
       - immediate cleanup of the exact clean source worktree after guarded branch integration
 
+  - skill: business_rules.md
+    required: true
+    load_when:
+      - the project has `.memory-seed/rules/` and the task changes or specifies what the product does for its users
+      - writing a brief, test or scenario for behaviour that a business rule governs
+      - an unwritten business rule, or a conflict between a rule, a brief or an ADR, turns up
+      - setting up, checking or adopting a business rules register
+    do_not_load_when:
+      - the work is tooling, infrastructure or process with no product behaviour
+      - the project is not built for a business and has no register
+
   - skill: adr_sweep.md
     required: true
     load_when:

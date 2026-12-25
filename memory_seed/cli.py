@@ -687,6 +687,100 @@ def _print_skill_status(status) -> None:
             print(f"    {description}")
 
 
+def _print_rules_report(report, clean: str) -> int:
+    for warning in report.warnings:
+        print(f"warning: {warning}")
+    for error in report.errors:
+        print(f"error: {error}", file=sys.stderr)
+    if report.ok:
+        print(clean)
+    return 0 if report.ok else 1
+
+
+def _run_rules(args: argparse.Namespace, cwd: Path) -> int:
+    from . import rules
+
+    command = args.rules_command
+    if command == "init":
+        created = rules.init_register(cwd)
+        print("\n".join(f"Created {path}" for path in created) if created else "Register already present.")
+        return 0
+    if command == "check":
+        if args.brief:
+            return _print_rules_report(rules.check_brief(cwd, args.brief), "Brief rule IDs: ok")
+        return _print_rules_report(rules.check_rules(cwd, base=args.base), "Business rules check: ok")
+    if command == "adopt":
+        result = rules.adopt_register(cwd, args.source, dry_run=args.dry_run)
+        for issue in result.issues:
+            print(f"error: {issue}", file=sys.stderr)
+        if result.issues:
+            return 1
+        for moved in result.moved:
+            print(f"{'Would move' if args.dry_run else 'Moved'} {moved}")
+        for name in result.inbound:
+            print(f"still points at the old folder: {name}")
+        if args.dry_run:
+            return 0
+        return _print_rules_report(rules.check_rules(cwd), "Business rules check: ok")
+    if not rules.has_register(cwd):
+        print("No business rules register; create one with `memory-seed rules init`.", file=sys.stderr)
+        return 1
+    if command == "list":
+        for rule in rules.load_rules(cwd):
+            print(f"{rule.id}  {rule.status:<22} {rule.title}")
+        return 0
+    if command == "show":
+        rule = rules.find_rule(cwd, args.rule_id)
+        if rule is None:
+            print(f"Unknown rule: {args.rule_id}", file=sys.stderr)
+            return 1
+        print(json.dumps(rules.rule_to_dict(rule, cwd), indent=2))
+        return 0
+    if command == "index":
+        if args.check:
+            stale = rules.index_is_stale(cwd)
+            print("Rule index is stale." if stale else "Rule index is current.")
+            return 1 if stale else 0
+        if not rules.write_index(cwd):
+            print(f"README.md has no index markers; add {rules.INDEX_START} and {rules.INDEX_END}.", file=sys.stderr)
+            return 1
+        print("Rule index refreshed.")
+        return 0
+    if command == "trace":
+        ids = list(args.rule_ids)
+        if args.brief:
+            try:
+                named = rules.brief_rule_ids(Path(args.brief).read_text(encoding="utf-8-sig"))
+            except (OSError, UnicodeError) as exc:
+                print(f"cannot read brief: {exc}", file=sys.stderr)
+                return 1
+            if named is None:
+                print("brief has no 'Rules:' line", file=sys.stderr)
+                return 1
+            ids += named
+            if not ids:
+                print("Brief names no rules.")
+                return 0
+        print(json.dumps(rules.trace_rules(cwd, ids=ids or None), indent=2))
+        return 0
+    if command == "propose":
+        write = rules.propose_rule(
+            cwd, area=args.area, title=args.title, rule=args.rule, source=args.source,
+            owner=args.owner, by=args.by, stories=args.stories, scenarios=args.scenarios,
+        )
+    else:
+        write = rules.change_status(
+            cwd, action=command, rule_id=args.rule_id, decision=args.decision, by=args.by,
+            source=getattr(args, "source", ""), successor=getattr(args, "successor", ""),
+            reason=getattr(args, "reason", ""),
+        )
+    for issue in write.issues:
+        print(f"error: {issue}", file=sys.stderr)
+    if write.ok:
+        print(f"{write.rule_id}: {command} written to {write.path}")
+    return 0 if write.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="memory-seed",
@@ -949,6 +1043,40 @@ def main(argv: list[str] | None = None) -> int:
     session_entry_id_parser.add_argument("--agent-type", required=True, help="agent_type field, e.g. claude")
     session_entry_id_parser.add_argument("--project-path", default=".", help="project_path field (default: .)")
     session_entry_id_parser.add_argument("--subproject-path", default=None, help="subproject_path field (default: null)")
+
+    rules_parser = subparsers.add_parser("rules", help="business rules register (.memory-seed/rules)")
+    rules_sub = rules_parser.add_subparsers(dest="rules_command", required=True)
+    rules_sub.add_parser("init", help="create the register and record the opt-in")
+    rules_sub.add_parser("list", help="list rules")
+    rules_show = rules_sub.add_parser("show", help="show one rule")
+    rules_show.add_argument("rule_id")
+    rules_check = rules_sub.add_parser("check", help="validate the register, or a brief's rule IDs")
+    rules_check.add_argument("--base", default=None, help="git ref: fail on removed IDs, list changed rule text")
+    rules_check.add_argument("--brief", default=None, help="check the 'Rules:' line of this brief instead")
+    rules_index = rules_sub.add_parser("index", help="refresh the generated index in the register README")
+    rules_index.add_argument("--check", action="store_true")
+    rules_trace = rules_sub.add_parser("trace", help="list test titles and mentions carrying each rule ID")
+    rules_trace.add_argument("--id", action="append", default=[], dest="rule_ids")
+    rules_trace.add_argument("--brief", default=None, help="trace the rules this brief names")
+    rules_propose = rules_sub.add_parser("propose", help="log an unwritten rule as proposed")
+    for name in ("area", "title", "rule", "source", "owner", "by"):
+        rules_propose.add_argument(f"--{name}", required=True)
+    rules_propose.add_argument("--stories", default="")
+    rules_propose.add_argument("--scenarios", default="")
+    for action in ("confirm", "replace", "withdraw"):
+        sub = rules_sub.add_parser(action, help=f"{action} a rule on a recorded decision")
+        sub.add_argument("rule_id")
+        sub.add_argument("--decision", required=True, help="session decision ref, e.g. mse_<id>:d1")
+        sub.add_argument("--by", required=True, help="who confirmed the change")
+        if action == "confirm":
+            sub.add_argument("--source", default="")
+        if action == "replace":
+            sub.add_argument("--successor", required=True)
+        if action == "withdraw":
+            sub.add_argument("--reason", required=True)
+    rules_adopt = rules_sub.add_parser("adopt", help="move an existing register folder into .memory-seed/rules")
+    rules_adopt.add_argument("source")
+    rules_adopt.add_argument("--dry-run", action="store_true")
 
     adr_parser = subparsers.add_parser("adr", help="promote and transition append-only ADR sidecars")
     adr_sub = adr_parser.add_subparsers(dest="adr_command", required=True)
@@ -2044,6 +2172,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print("No Memory Seed user configured.")
             return 0
+
+    if args.command == "rules":
+        return _run_rules(args, Path(".").resolve())
 
     if args.command == "adr":
         from .adr import (

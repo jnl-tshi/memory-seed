@@ -185,6 +185,13 @@ Include:
 
 Record durable behavioral constraints in `.memory-seed/policy.md`, not in `index.md`.
 
+### Business Rules Register
+
+Ask one question: **is this product built for a business, with rules about what its users may see or
+do?** If yes, run `memory-seed rules init`, set the test folders in `project.yaml`
+`business_rules.tests`, and log each rule the user states with `memory-seed rules propose`. If an
+existing rules document or folder is found, offer `memory-seed rules adopt`. If no, create nothing.
+
 ### Durable Decision Classification
 
 During inspection, build a short candidate table for choices that constrain future sessions:

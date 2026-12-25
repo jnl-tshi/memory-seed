@@ -64,12 +64,49 @@ MUTATING_TOOL_NAMES = frozenset(
         "memory_session_append",
         "memory_session_checkpoint",
         "memory_session_integrate",
+        "memory_rules_propose",
+        "memory_rules_confirm",
+        "memory_rules_replace",
+        "memory_rules_withdraw",
         "memory_adr_reviewed",
         "memory_link_retract",
         "memory_decision_provenance_bind",
         "memory_telemetry_migrate",
     }
 )
+
+
+def _call_rules_tool(action: str, args: dict[str, Any]) -> dict[str, Any]:
+    from . import rules
+
+    cwd = Path(str(args.get("cwd", "."))).resolve()
+
+    def text(key: str) -> str:
+        return _optional_str(args, key) or ""
+
+    if action == "check":
+        brief = text("brief")
+        report = rules.check_brief(cwd, cwd / brief) if brief else rules.check_rules(cwd, base=text("base") or None)
+        return {"ok": report.ok, "errors": report.errors, "warnings": report.warnings}
+    if not rules.has_register(cwd):
+        return {"ok": False, "issues": ["no business rules register; create one with `memory-seed rules init`"]}
+    if action == "list":
+        return {"ok": True, "rules": [rules.rule_to_dict(rule, cwd) for rule in rules.load_rules(cwd)]}
+    if action == "show":
+        rule = rules.find_rule(cwd, _required_str(args, "rule_id"))
+        if rule is None:
+            return {"ok": False, "issues": ["unknown rule"]}
+        return {"ok": True, **rules.rule_to_dict(rule, cwd)}
+    if action == "trace":
+        ids = [value for value in args.get("rule_ids") or [] if isinstance(value, str)]
+        return {"ok": True, **rules.trace_rules(cwd, ids=ids or None)}
+    if action == "propose":
+        write = rules.propose_rule(cwd, **{key: text(key) for key in
+                                   ("area", "title", "rule", "source", "owner", "by", "stories", "scenarios")})
+    else:
+        write = rules.change_status(cwd, action=action, **{key: text(key) for key in
+                                    ("rule_id", "decision", "by", "source", "successor", "reason")})
+    return {"ok": write.ok, "rule_id": write.rule_id, "path": write.path, "issues": write.issues}
 
 
 def _link_suggestion_rows(ranked: Any) -> list[dict[str, Any]]:
@@ -689,6 +726,221 @@ TOOLS: list[dict[str, Any]] = [
                 "cwd": {"type": "string", "default": "."},
             },
         },
+    },
+    {
+        "name": "memory_rules_list",
+        "description": "List business rules. Read-only.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cwd": {
+                    "type": "string",
+                    "default": "."
+                }
+            },
+            "additionalProperties": False
+        }
+    },
+    {
+        "name": "memory_rules_show",
+        "description": "Read one business rule. Read-only.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cwd": {
+                    "type": "string",
+                    "default": "."
+                },
+                "rule_id": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "rule_id"
+            ],
+            "additionalProperties": False
+        }
+    },
+    {
+        "name": "memory_rules_check",
+        "description": "Validate the business rules register, or the Rules: line of a brief file. Read-only. CLI twin: memory-seed rules check.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cwd": {
+                    "type": "string",
+                    "default": "."
+                },
+                "base": {
+                    "type": "string"
+                },
+                "brief": {
+                    "type": "string"
+                }
+            },
+            "additionalProperties": False
+        }
+    },
+    {
+        "name": "memory_rules_trace",
+        "description": "List test titles and other mentions carrying each rule ID; says nothing about passing. Read-only.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cwd": {
+                    "type": "string",
+                    "default": "."
+                },
+                "rule_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            },
+            "additionalProperties": False
+        }
+    },
+    {
+        "name": "memory_rules_propose",
+        "description": "Log an unwritten business rule as proposed. CLI twin: memory-seed rules propose.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cwd": {
+                    "type": "string",
+                    "default": "."
+                },
+                "area": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "rule": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "owner": {
+                    "type": "string"
+                },
+                "by": {
+                    "type": "string"
+                },
+                "stories": {
+                    "type": "string"
+                },
+                "scenarios": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "area",
+                "title",
+                "rule",
+                "source",
+                "owner",
+                "by"
+            ],
+            "additionalProperties": False
+        }
+    },
+    {
+        "name": "memory_rules_confirm",
+        "description": "Confirm a proposed rule on a recorded decision; never by its proposer.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cwd": {
+                    "type": "string",
+                    "default": "."
+                },
+                "rule_id": {
+                    "type": "string"
+                },
+                "decision": {
+                    "type": "string"
+                },
+                "by": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "rule_id",
+                "decision",
+                "by"
+            ],
+            "additionalProperties": False
+        }
+    },
+    {
+        "name": "memory_rules_replace",
+        "description": "Mark a confirmed rule replaced by another confirmed rule, on a recorded decision.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cwd": {
+                    "type": "string",
+                    "default": "."
+                },
+                "rule_id": {
+                    "type": "string"
+                },
+                "successor": {
+                    "type": "string"
+                },
+                "decision": {
+                    "type": "string"
+                },
+                "by": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "rule_id",
+                "successor",
+                "decision",
+                "by"
+            ],
+            "additionalProperties": False
+        }
+    },
+    {
+        "name": "memory_rules_withdraw",
+        "description": "Withdraw a rule on a recorded decision.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "cwd": {
+                    "type": "string",
+                    "default": "."
+                },
+                "rule_id": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "decision": {
+                    "type": "string"
+                },
+                "by": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "rule_id",
+                "reason",
+                "decision",
+                "by"
+            ],
+            "additionalProperties": False
+        }
     },
     {
         "name": "memory_adrs_list",
@@ -1641,6 +1893,9 @@ def call_tool(
             ],
             "write_surface": "Read-only. Use CLI/project file edits with user approval to change topics.yaml.",
         }
+
+    if name.startswith("memory_rules_"):
+        return _call_rules_tool(name.removeprefix("memory_rules_"), args)
 
     if name == "memory_adrs_list":
         from .adr import adr_to_dict, iter_adrs

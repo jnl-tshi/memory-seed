@@ -57,6 +57,10 @@ This file contains behavioral constraints only. Functional runbooks belong in `.
   malformed recognized settings stop explicitly. Local/task overrides may tighten shared settings only.
 - Preserve Constitution → concern-owning control file → accepted ADR head → session evidence → derived
   projection precedence. Discovery order never establishes authority; retain compatible narrower constraints.
+- Where a project keeps a business-rules register, a confirmed rule is authoritative for what the
+  product does; an accepted ADR is authoritative for how the system does it. A rule prevails over a task
+  brief. A conflict between a rule and an ADR is not resolved by rank: it is flagged to the user, and the
+  work that depends on it waits. (`constitution:v2#business-rules`)
 - An applicable recorded decision topic is a task topic or its ancestor in the existing topic tree.
   Canonicalize aliases; area/activity remain topic types. Descendant-only constraints apply when the task
   reaches that branch. Untagged records stay unclassified, semantic nominations require source/applicability

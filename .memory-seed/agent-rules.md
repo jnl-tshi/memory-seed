@@ -114,6 +114,14 @@ remain implementation truth, and session history remains evidence and reason rat
 authority.
 
 If the conflict remains ambiguous or unresolved, ask the user before changing durable design, policy, bootstrap behavior, memory structure, release behavior, or similarly consequential workflow.
+## Business Rules
+
+A project built for a business keeps a register in `.memory-seed/rules/` (`memory-seed rules init`).
+Where it exists: a confirmed rule is authoritative for what the product does and an accepted ADR for how
+the system does it; a rule prevails over a task brief; a conflict between a rule and an ADR is flagged to
+the user, never resolved by rank, and dependent work waits; every brief carries a `Rules:` line (IDs or
+`none`). Load `.memory-seed/skills/business_rules.md` before specifying or changing product behaviour.
+
 ## Inheritance
 
 Default inheritance for sub-project runtimes:
