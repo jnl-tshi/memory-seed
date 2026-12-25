@@ -1,0 +1,179 @@
+"""Draft loop, reference index and approved links, end to end on a small project."""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from memory_seed.link_autoclassify import approve_link
+from memory_seed.mcp_server import call_tool
+from memory_seed.packet_draft import build_draft, new_draft, update_draft
+from memory_seed.packet_render import render_task_packet
+from memory_seed.retrieval import load_corpus
+
+SEED = Path(__file__).resolve().parents[1] / "memory_seed" / "seed" / ".memory-seed"
+
+ADR = """---
+format: memory-seed-adr/2
+schema_version: 2
+adr_id: adr_invoice_rounding
+title: "Invoice totals round once, at the end"
+topics:
+  - billing
+created_at: 2026-08-01T10:00:00Z
+user_initials: JN
+agent_type: codex
+source: derived
+---
+
+# Invoice totals round once, at the end
+
+## Current view
+
+<!-- memory-seed-derived-current-view:start -->
+Status: **Accepted**
+
+### Decision
+
+Sum invoice lines unrounded and round the invoice total once.
+<!-- memory-seed-derived-current-view:end -->
+
+## Event ledger
+
+### revision-proposed - 2026-08-01T10:00:00Z
+
+```json
+{
+  "event_id": "adre_00000000000000000001",
+  "founding_quote": "Round the invoice total once.",
+  "founding_source": "docs/CONSTITUTION.md#L1",
+  "impact_provenance": "preserved",
+  "source": "derived"
+}
+```
+
+#### Decision
+
+Sum invoice lines unrounded and round the invoice total once.
+
+#### Reason
+
+Totals must match.
+
+#### Impact
+
+Invoices are stable.
+"""
+
+
+def _entry(stamp: str, entry_id: str, title: str) -> str:
+    return (
+        f"## 2026-08-01 {stamp} - {title}\n\n"
+        f"```yaml\nentry_id: {entry_id}\nuser_initials: JN\nagent_type: codex\n"
+        "project_path: .\nsubproject_path: null\n```\n\n"
+        f"### Decision\n\n- D: {title}.\n- R: Totals must match.\n- F: `src/invoice.py`.\n\n"
+    )
+
+
+class PacketDraftTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name) / "shop"
+        memory = self.root / ".memory-seed"
+        skills = memory / "skills"
+        for folder in (skills, memory / "sessions", memory / "decisions", memory / "rules",
+                       memory / "retrieval-profiles" / "implementation", self.root / "src"):
+            folder.mkdir(parents=True)
+        for name in ("agent-rules.md", "skills/session_logging.md", "skills/subagent_orientation.md",
+                     "retrieval-profiles/implementation/v1.yaml", "retrieval-profiles/implementation/v2.yaml"):
+            (memory / name).write_bytes((SEED / name).read_bytes())
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "CONSTITUTION.md").write_text(
+            "# Constitution\n\n**Version:** 1.0 — **RATIFIED 2026-08-01** by JN.\n\n## 1. Vision\n\nBill correctly.\n",
+            encoding="utf-8")
+        (self.root / "src" / "invoice.py").write_text("def total(lines):\n    return sum(lines)\n", encoding="utf-8")
+        (memory / "sessions" / "2026-08-01.md").write_text(
+            _entry("09:00", "mse_draftold001", "Round invoice totals once")
+            + _entry("10:00", "mse_draftnew001", "Invoice totals ignore cancelled lines"),
+            encoding="utf-8")
+        (memory / "decisions" / "adr_invoice_rounding.md").write_text(ADR, encoding="utf-8")
+        (memory / "rules" / "billing.md").write_text(
+            "# Billing\n\n### BR-001 - Invoice totals show two decimals {#br-001}\n\n"
+            "- **Rule:** An invoice total is shown with two decimals.\n- **Source:** owner, 2026-08-01\n"
+            "- **Owner:** JN\n- **Status:** confirmed\n", encoding="utf-8")
+        for args in (("init", "-b", "main"), ("config", "user.email", "t@example.com"),
+                     ("config", "user.name", "T"), ("add", "."), ("commit", "-m", "fixture")):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+
+    def draft(self, **changes):
+        return update_draft(new_draft(), {
+            "objective": "Review how invoice totals are rounded", "handoff": "review",
+            "files": ["src/invoice.py"], **changes,
+        })
+
+    def test_review_renders_first_try_with_unnamed_adr_rule_and_suggestion(self) -> None:
+        report = build_draft(self.root, self.draft())
+        self.assertEqual([], report["problems"])
+        prompt = render_task_packet(report["packet"], "p.json", handoff="review")
+        self.assertIn("## Where to look first", prompt)
+        self.assertIn("adr_invoice_rounding (proposed)", prompt)
+        self.assertIn("BR-001 (confirmed)", prompt)
+        self.assertEqual([], report["dispatch"]["business_rules"])  # found rules never bind
+        self.assertNotIn("Possible missing links", prompt)
+        self.assertEqual(
+            [("mse_draftnew001:d1", "mse_draftold001:d1")],
+            [(item["source"], item["target"]) for item in report["link_suggestions"]],
+        )
+
+    def test_every_problem_is_reported_at_once(self) -> None:
+        report = build_draft(self.root, self.draft(
+            objective="", handoff="implementation", files=["src/*.py"], base_branch="nope"))
+        self.assertLessEqual(
+            {"objective", "files", "checks", "base_branch"}, {item["field"] for item in report["problems"]})
+        self.assertIsNone(report["packet"])
+
+    def test_writing_handoff_compiles_with_a_check_and_a_named_rule_binds(self) -> None:
+        report = build_draft(self.root, self.draft(
+            handoff="implementation", checks=["python -m pytest"], include=["BR-001"]))
+        self.assertEqual([], report["problems"])
+        prompt = render_task_packet(report["packet"], "p.json", handoff="implementation")
+        self.assertIn("## Business rules", prompt)
+        self.assertNotIn("rules", report["packet"].get("reference_index", {}))
+
+    def test_exclude_drops_an_index_line(self) -> None:
+        report = build_draft(self.root, self.draft(exclude=["adr_invoice_rounding"]))
+        self.assertEqual([], report["index"]["adrs"])
+
+    def test_approved_link_is_written_once_and_stops_being_suggested(self) -> None:
+        approved = approve_link(
+            self.root, "mse_draftnew001:d1", "mse_draftold001:d1", kind="related", approved_by="JN")
+        self.assertIn('approved_by: "JN"', (self.root / approved["file"]).read_text(encoding="utf-8"))
+        newer = next(c for c in load_corpus(self.root, granularity="entry") if c.entry_id == "mse_draftnew001")
+        self.assertIn("mse_draftold001", " ".join([*newer.related_entries, *map(str, newer.decision_edges)]))
+        self.assertEqual([], build_draft(self.root, self.draft())["link_suggestions"])
+
+    def test_backwards_link_is_rolled_back(self) -> None:
+        with self.assertRaises(ValueError):
+            approve_link(self.root, "mse_draftold001", "mse_draftnew001", kind="evolves", approved_by="JN")
+        self.assertFalse((self.root / ".memory-seed" / "sessions" / "links").exists()
+                         and any((self.root / ".memory-seed" / "sessions" / "links").rglob("*.md")))
+
+    def test_mcp_draft_writes_nothing_and_renders_from_its_output(self) -> None:
+        drafted = call_tool("memory_task_packet_draft", {
+            "cwd": str(self.root), "objective": "Review how invoice totals are rounded",
+            "handoff": "review", "files": ["src/invoice.py"]})
+        self.assertTrue(drafted["ready"], drafted["problems"])
+        rendered = call_tool("memory_task_packet_render", {
+            "cwd": str(self.root), "packet_path": "p.json",
+            "dispatch": drafted["dispatch"], "binding": drafted["binding"]})
+        self.assertIn("## Where to look first", rendered["prompt"])
+        status = subprocess.run(["git", "-C", str(self.root), "status", "--porcelain", "--", "src", "docs"],
+                                capture_output=True, text=True, check=True).stdout
+        self.assertEqual("", status)
+
+
+if __name__ == "__main__":
+    unittest.main()

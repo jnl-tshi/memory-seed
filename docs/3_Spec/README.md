@@ -41,4 +41,5 @@ These files are not completed proposals. Completed proposal and source-plan docu
 | [memory-trace-renderer-benchmark-evidence.md](memory-trace-renderer-benchmark-evidence.md) | — | — | active-evidence |
 | [memory-trace-renderer-neutral-graph-projection.md](memory-trace-renderer-neutral-graph-projection.md) | — | — | active-specification |
 | [memory-trace-trail-search-and-graph-ux.md](memory-trace-trail-search-and-graph-ux.md) | — | — | proposed-specification |
+| [task-packet-draft-contract.md](task-packet-draft-contract.md) | — | — | — |
 <!-- docs-index:end -->

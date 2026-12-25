@@ -284,8 +284,7 @@ def apply_auto_links(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Write the planned edges as live link-sidecar blocks, guarded by links check."""
-    from .core import MEMORY_DIR_NAME, check_session_links, resolve_runtime
-    from .retrieval import diff_graph_snapshots, effective_graph_snapshot
+    from .core import MEMORY_DIR_NAME, resolve_runtime
 
     root = resolve_runtime(cwd).workspace_root
     sessions_dir = root / MEMORY_DIR_NAME / "sessions"
@@ -331,6 +330,16 @@ def apply_auto_links(
         payload["written"] = False
         return payload
 
+    payload["graph_delta"] = _guarded_append(root, blocks, "the automatic write")
+    payload["written"] = True
+    return payload
+
+
+def _guarded_append(root: Path, blocks: dict[Path, list[str]], action: str) -> dict[str, Any]:
+    """Append sidecar blocks; restore every file when `links check` then fails."""
+    from .core import check_session_links
+    from .retrieval import diff_graph_snapshots, effective_graph_snapshot
+
     before = effective_graph_snapshot(root)
     originals: dict[Path, str | None] = {}
     try:
@@ -346,7 +355,7 @@ def apply_auto_links(
         errors = [issue for issue in check.issues if getattr(issue, "severity", "error") == "error"]
         if errors:
             raise ValueError(
-                "links check failed after the automatic write; rolled back: "
+                f"links check failed after {action}; rolled back: "
                 + "; ".join(f"{issue.kind}: {issue.detail}" for issue in errors[:5])
             )
     except Exception:
@@ -356,10 +365,86 @@ def apply_auto_links(
             else:
                 path.write_text(text, encoding="utf-8", newline="\n")
         raise
-    after = effective_graph_snapshot(root)
-    payload["written"] = True
-    payload["graph_delta"] = diff_graph_snapshots(before, after)
-    return payload
+    return diff_graph_snapshots(before, effective_graph_snapshot(root))
+
+
+APPROVED_KINDS = {"related": "related_entries", "evolves": "evolves", "replaces": "replaces"}
+
+
+def approve_link(
+    cwd: str | Path,
+    source: str,
+    target: str,
+    *,
+    kind: str,
+    approved_by: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Write one suggested link that an orchestrator or user approved.
+
+    ``source`` and ``target`` are record ids (``entry_id`` or ``entry_id:dN``);
+    the source is the newer decision.  The block is appended, retractable and
+    names its approver.  It never moves an ADR head.
+    """
+    from .core import MEMORY_DIR_NAME, resolve_runtime
+    from .retrieval import load_corpus
+
+    if kind not in APPROVED_KINDS:
+        raise ValueError(f"--as must be one of {', '.join(APPROVED_KINDS)}")
+    approver = approved_by.strip()
+    if not approver or "\n" in approver:
+        raise ValueError("--by must name who approved the link")
+    root = resolve_runtime(cwd).workspace_root
+    corpus = load_corpus(root, granularity="decision")
+    records = {chunk.chunk_id: chunk for chunk in corpus if chunk.entry_id}
+    counts: dict[str, int] = {}
+    for chunk in records.values():
+        counts[chunk.entry_id] = counts.get(chunk.entry_id, 0) + 1
+
+    def resolve(ref: str) -> tuple[Any, str]:
+        entry_id, _, ordinal = ref.partition(":")
+        match = records.get(ref) if ordinal else None
+        if match is None and ordinal in ("", "d1") and counts.get(entry_id) == 1:
+            match = next(item for item in records.values() if item.entry_id == entry_id)
+        if match is None:
+            raise LookupError(f"no record {ref}; name a decision as <entry_id>:dN")
+        return match, ordinal
+
+    newer, source_ordinal = resolve(source)
+    older, target_ordinal = resolve(target)
+    if newer.entry_id == older.entry_id:
+        raise ValueError("a link needs two different entries")
+    stamp = now or datetime.now()
+    prefix = f"{source_ordinal} -> " if source_ordinal and counts[newer.entry_id] > 1 else ""
+    ref = prefix + older.entry_id
+    if target_ordinal and counts[older.entry_id] > 1:
+        ref += f":{target_ordinal}"
+    if kind == "evolves":
+        ref += " (builds-on)"
+    session_date = str(newer.session_date)
+    block = "\n".join([
+        f"## {stamp.strftime('%Y-%m-%d %H:%M')} - Approved link",
+        "",
+        "```yaml",
+        f"entry_id: {newer.entry_id}",
+        "source: derived",
+        'classified_by: "task-packet suggestion"',
+        f"approved_by: {_yaml_quote(approver)}",
+        f"{APPROVED_KINDS[kind]}:",
+        f"  - {ref}",
+        "```",
+        "",
+    ])
+    path = _sidecar_path(root / MEMORY_DIR_NAME / "sessions", session_date)
+    delta = _guarded_append(root, {path: [block]}, "the approved link")
+    return {
+        "source": newer.entry_id,
+        "ref": ref,
+        "kind": APPROVED_KINDS[kind],
+        "approved_by": approver,
+        "file": path.relative_to(root).as_posix(),
+        "graph_delta": delta,
+    }
 
 
 def verify_link(

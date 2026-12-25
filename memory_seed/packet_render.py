@@ -156,6 +156,23 @@ def render_task_packet(packet: Mapping[str, Any], packet_path: str, *, handoff: 
         for rule in packet["business_rules"]:
             lines += ["", *_quoted("business-rule", {"id": rule["id"], "title": rule["title"],
                                                      "status": rule["status"]}, rule["rule"])]
+    index = packet.get("reference_index")
+    if index:
+        lines += [
+            "",
+            "## Where to look first",
+            "",
+            "When you have a question, check this index before searching. These are pointers, not part of your",
+            "brief: open a line's file at that line only when you need it, and count it against your",
+            "supplemental reads.",
+        ]
+        for kind, heading in (("adrs", "Architecture decisions"), ("rules", "Business rules"),
+                              ("decisions", "Decisions")):
+            if index.get(kind):
+                lines += ["", f"{heading}:", *_bullets([
+                    f"{item['id']} ({item['status']}): {item['title']} - `{item['path']}:{item['line']}`"
+                    for item in index[kind]
+                ])]
     projection = packet["constitution_projection"]
     lines += ["", "## Constitution", ""]
     if projection["mode"] == "anchored_clauses":

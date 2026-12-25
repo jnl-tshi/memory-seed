@@ -1409,6 +1409,13 @@ def main(argv: list[str] | None = None) -> int:
     link_verify.add_argument("source_entry_id", help="the newer entry that carries the edge")
     link_verify.add_argument("ref", help='the edge ref as written, e.g. "d1 -> mse_x:d2 (refines)"')
     link_verify.add_argument("--by", required=True, help="who verified it, e.g. JNL")
+    link_approve = link_sub.add_parser(
+        "approve", help="write one suggested link that you approve, as an appended retractable edge"
+    )
+    link_approve.add_argument("source", help="the newer record, <entry_id>:dN")
+    link_approve.add_argument("target", help="the older record, <entry_id>:dN")
+    link_approve.add_argument("--as", dest="kind", required=True, choices=("related", "evolves", "replaces"))
+    link_approve.add_argument("--by", required=True, help="who approved it")
     link_batch_collect = link_sub.add_parser(
         "batch-collect", help="validate file-written TOON findings and update a run analytics ledger"
     )
@@ -1793,6 +1800,8 @@ def main(argv: list[str] | None = None) -> int:
     render_source = render.add_mutually_exclusive_group(required=True)
     render_source.add_argument("--packet-file", help="existing compiled packet JSON to render")
     render_source.add_argument("--dispatch-file", help="Task Dispatch JSON to compile and render")
+    render_source.add_argument("--draft", help="task draft file (see `task-packet draft`) to compile and render")
+    render_source.add_argument("--objective", help="render directly from an objective, --files and --handoff")
     render.add_argument("--binding-file", help="measured runtime binding JSON (with --dispatch-file)")
     render.add_argument("--packet-out", help="where to write the compiled packet (with --dispatch-file)")
     render.add_argument("--overwrite", action="store_true", help="allow --packet-out to replace an existing file")
@@ -1801,6 +1810,26 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("--handoff", choices=("implementation", "sdd", "review", "spawned-session", "other"), help="workflow handoff this spawn serves")
     render.add_argument("--cwd", default=".", help="project path used for runtime discovery")
     render.add_argument("--json", action="store_true", help="print the render payload as JSON instead of the prompt")
+
+    draft = task_packet_sub.add_parser(
+        "draft",
+        help="build a packet over a few rounds: shows the index, every open problem and link suggestions",
+    )
+    draft.add_argument("--draft", required=True, help="draft file to create or update; keep it outside memory")
+    draft.add_argument("--objective", help="what the worker must achieve")
+    draft.add_argument("--include", nargs="+", help="decision, ADR, BR or constitution: ids to add")
+    draft.add_argument("--exclude", nargs="+", help="ids to drop from the proposal")
+    draft.add_argument("--cwd", default=".")
+    draft.add_argument("--json", action="store_true", help="print the full round as JSON")
+    draft.add_argument("--handoff", choices=("implementation", "sdd", "review", "spawned-session", "other"))
+    for shared_parser in (draft, render):
+        shared_parser.add_argument("--files", nargs="+", help="project-relative files in scope")
+        shared_parser.add_argument("--check", dest="checks", action="append", help="command that must pass; repeatable")
+        shared_parser.add_argument("--non-goal", dest="non_goals", action="append", help="repeatable")
+        shared_parser.add_argument("--forbid", dest="forbidden", nargs="+", help="files the worker must not touch")
+        shared_parser.add_argument("--base", dest="base_branch", help="base branch (default: main)")
+        shared_parser.add_argument("--owner", help="binding owner slug")
+        shared_parser.add_argument("--agent-type", help="binding agent type slug")
 
     from_plan = task_packet_sub.add_parser(
         "from-plan",
@@ -2015,6 +2044,29 @@ def main(argv: list[str] | None = None) -> int:
             load_task_packet_governance,
         )
 
+        draft_fields = ("objective", "handoff", "files", "checks", "non_goals", "forbidden",
+                        "base_branch", "owner", "agent_type", "include", "exclude")
+        if args.task_packet_command == "draft":
+            from .packet_draft import (build_draft, draft_changes, format_report, load_draft,
+                                       save_draft, update_draft)
+
+            try:
+                state = update_draft(load_draft(args.draft), draft_changes(
+                    {name: getattr(args, name, None) for name in draft_fields}))
+                save_draft(args.draft, state)
+                report = build_draft(args.cwd, state)
+                if args.json:
+                    sys.stdout.write(canonical_retrieval_json(
+                        {key: value for key, value in report.items() if key != "packet"}))
+                else:
+                    sys.stdout.write(format_report(report))
+                return 0
+            except (OSError, UnicodeDecodeError, ValueError, LookupError) as exc:
+                sys.stderr.write(canonical_retrieval_json({"ok": False, "error": {
+                    "code": "invalid_input", "message": str(exc), "stage": "input", "details": {},
+                }}))
+                return 2
+
         if args.task_packet_command == "render":
             from .packet_render import render_payload
             from .task_packet import _log_packet_usage
@@ -2025,6 +2077,26 @@ def main(argv: list[str] | None = None) -> int:
                         raise ValueError("--packet-file renders an existing packet; compile flags do not apply")
                     packet = _read_json_object(args.packet_file, label="packet")
                     packet_path = args.packet_file
+                elif args.draft or args.objective:
+                    from .packet_draft import (build_draft, draft_changes, load_draft, new_draft,
+                                               problems_error, update_draft)
+
+                    if not args.packet_out:
+                        raise ValueError("--packet-out is required")
+                    if Path(args.packet_out).exists() and not args.overwrite:
+                        raise ValueError(f"refusing to overwrite existing packet: {args.packet_out}")
+                    state = update_draft(load_draft(args.draft) if args.draft else new_draft(), draft_changes(
+                        {name: getattr(args, name, None) for name in draft_fields}))
+                    report = build_draft(args.cwd, state)
+                    if not report["ready"]:
+                        raise problems_error(report)
+                    packet = report["packet"]
+                    args.handoff = state["handoff"]
+                    _atomic_export_json(args.packet_out, canonical_task_packet_json(packet), overwrite=args.overwrite)
+                    packet_path = args.packet_out
+                    if report["link_suggestions"]:
+                        sys.stderr.write(canonical_retrieval_json(
+                            {"link_suggestions": report["link_suggestions"]}))
                 else:
                     if not args.binding_file or not args.packet_out:
                         raise ValueError("--dispatch-file requires --binding-file and --packet-out")
@@ -3496,6 +3568,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(str(exc), file=sys.stderr)
                 return 1
             print(f"Verified {verified['ref']} on {verified['entry_id']} ({verified['file']})")
+            return 0
+        if args.link_command == "approve":
+            from .link_autoclassify import approve_link
+
+            try:
+                approved = approve_link(cwd, args.source, args.target, kind=args.kind, approved_by=args.by)
+            except (LookupError, OSError, ValueError) as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
+            print(f"Linked {approved['source']} {approved['kind']} {approved['ref']} ({approved['file']})")
             return 0
         if args.link_command == "batch-collect":
             from .retrieval import collect_link_swarm_run
