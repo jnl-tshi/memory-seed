@@ -379,3 +379,89 @@ def test_prepare_pr_refuses_duplicate_ids_when_already_up_to_date(project):
     result = session_prepare_pr_branch(project, branch="feature")
     assert not result.ready
     assert any("BR-001 is defined twice" in issue for issue in result.issues)
+
+
+@pytest.mark.parametrize("text", [
+    f"{rules.INDEX_START}\n## Owner notes\n",
+    f"Use {rules.INDEX_START}.\n\n## Owner notes\n\n{rules.INDEX_START}\n{rules.INDEX_END}\n",
+])
+def test_malformed_markers_keep_a_readme(project, text):
+    rules.init_register(project)
+    readme = project / ".memory-seed" / "rules" / "README.md"
+    readme.write_text(text, encoding="utf-8")
+    assert rules.write_index(project) is False
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    (old / "README.md").write_text("# Incoming\n", encoding="utf-8")
+    (old / "visits.md").write_text(_rule(1), encoding="utf-8")
+    assert rules.adopt_register(project, "docs/rules").issues
+    assert readme.read_text("utf-8") == text
+
+
+def test_adopt_waits_for_a_writer(project, monkeypatch):
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    (old / "visits.md").write_text(_rule(1), encoding="utf-8")
+    rules.init_register(project)
+    real = rules._write_lock
+
+    def proposal_first(directory):
+        monkeypatch.setattr(rules, "_write_lock", real)
+        assert rules.propose_rule(project, area="visits", title="T", rule="R", source="S",
+                                  owner="team", by="claude").ok
+        return real(directory)
+
+    (project / ".memory-seed" / "rules" / "a.md").write_text("# A\n\n" + _rule(9), encoding="utf-8")
+    (project / ".memory-seed" / "rules" / "a.md").unlink()
+    monkeypatch.setattr(rules, "has_register", lambda cwd=".": True)
+    monkeypatch.setattr(rules, "_write_lock", proposal_first)
+    assert rules.adopt_register(project, "docs/rules").issues
+    assert old.is_dir()
+    assert [rule.status for rule in rules.load_rules(project)] == ["proposed"]
+
+
+def test_adopt_follows_a_link_to_the_old_folder(project):
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    (old / "visits.md").write_text(_rule(1, extra="- **See:** [here](./)"), encoding="utf-8")
+    assert rules.adopt_register(project, "docs/rules").issues == []
+    assert rules.check_rules(project).errors == []
+
+
+def test_adopt_sees_reference_links(project):
+    old = project / "docs" / "rules"
+    old.mkdir(parents=True)
+    (old / "visits.md").write_text(_rule(1), encoding="utf-8")
+    (project / "docs" / "overview.md").write_text("[r][v]\n\n[v]: rules/visits.md#br-001\n", encoding="utf-8")
+    _repo(project)
+    assert rules.adopt_register(project, "docs/rules", dry_run=True).inbound == ["docs/overview.md"]
+
+
+def test_confirm_skips_a_fenced_example(project):
+    example = "```\n- **Status:** proposed\n## heading\n```\n"
+    _register(project, _rule(1, status="proposed").replace("- **Status:**", example + "- **Status:**"))
+    assert rules.change_status(project, action="confirm", rule_id="BR-001",
+                               decision=f"{ENTRY_ID}:d1", by="JNL").ok
+    assert rules.find_rule(project, "BR-001").status == "confirmed"
+
+
+def test_a_contradicting_rule_never_reaches_a_packet(project):
+    _register(project, _rule(1, status="withdrawn", extra="- **Status:** confirmed"))
+    with pytest.raises(TaskPacketValidationError):
+        _materialize_business_rules({"business_rules": ["BR-001"]}, project)
+
+
+def test_an_adr_anchor_is_checked_however_the_path_is_spelled(project):
+    _register(project, _rule(1))
+    (project / ".memory-seed" / "rules" / "billing.md").write_text(_rule(2), encoding="utf-8")
+    (project / ".memory-seed" / "decisions").mkdir()
+    (project / ".memory-seed" / "decisions" / "adr_x.md").write_text(
+        '{"replacement_ref": "./.memory-seed/rules/billing.md#br-001"}\n', encoding="utf-8")
+    assert any("billing.md#br-001" in error for error in rules.check_rules(project).errors)
+
+
+def test_a_block_comment_is_not_a_test_title(project):
+    _register(project, _rule(1))
+    (project / "tests").mkdir()
+    (project / "tests" / "a.js").write_text('it("checkout", () => {}); /* BR-001 */\n', encoding="utf-8")
+    assert rules.trace_rules(project)["without_test_title"] == ["BR-001"]

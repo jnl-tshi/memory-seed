@@ -9,6 +9,7 @@ history: a change of meaning is a new ID, and the old entry stays.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import subprocess
 import time
@@ -37,7 +38,7 @@ _FIELD_RE = re.compile(r"^- \*\*([^*]+?):\*\*\s*(.*)$")
 _MENTION_RE = re.compile(r"(?<![A-Za-z0-9])[Bb][Rr][-_]?(\d{3,})(?!\d)")
 _STATUS_RE = re.compile(r"^(proposed|confirmed|withdrawn|replaced by (BR-\d{3,}))$")
 _UNNAMED_SOURCE_RE = re.compile(r"no recorded (?:decision )?source|^(?:none|unknown|tbd)?\.?$", re.IGNORECASE)
-_LINK_RE = re.compile(r"(\]\()([^)\s]+)(\))")
+_LINK_RE = re.compile(r"(\]\((?=[^)\s]+\))|^[ \t]{0,3}\[(?!\^)[^\]\n]+\]:[ \t]+)([^)\s]+)(\)?)", re.MULTILINE)
 _TITLE_LINE_RES = (
     re.compile(r"^\s*(?:Feature|Rule|Scenario|Scenario Outline|Scenario Template|Example):"),
     re.compile(r"^\s*@\S"),
@@ -46,7 +47,7 @@ _TITLE_LINE_RES = (
     re.compile(r"""^\s*(?:test|it|describe)(?:\.\w+)*\s*\(\s*['"`]"""),
 )
 # Code up to a trailing comment; a "#" or "//" inside a string stays.
-_CODE_RE = re.compile(r"""^(?:[^'"`#/]|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|/(?!/))*""")
+_CODE_RE = re.compile(r"""^(?:[^'"`#/]|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|/(?![/*]))*""")
 _BRIEF_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Rules(?::\*\*|\*\*:|:)\s*(.*)$", re.IGNORECASE)
 _SKIP_DIRS = {"node_modules", ".git", "__pycache__", "dist", "build", ".venv"}
 _MAX_TEST_FILE_BYTES = 1_000_000
@@ -297,6 +298,7 @@ def _check_adr_references(memory_dir: Path, root: Path, by_id: Mapping[str, Rule
         text = path.read_text(encoding="utf-8-sig")
         for ref in re.findall(r'"replacement_ref"\s*:\s*"([^"]+)"', text):
             file_part, _, anchor = ref.partition("#")
+            file_part = posixpath.normpath(file_part.replace("\\", "/"))
             if not (file_part.startswith(prefix) and anchor):
                 continue
             rule = by_id.get(anchor.upper())
@@ -360,15 +362,24 @@ def render_index(cwd: str | Path = ".") -> str:
     return "\n".join(lines)
 
 
+def _split_index(text: str) -> tuple[str, str] | None:
+    """The text around the generated block, only when exactly one pair marks it."""
+    if text.count(INDEX_START) != 1 or text.count(INDEX_END) != 1:
+        return None
+    before, _, rest = text.partition(INDEX_START)
+    _, end, after = rest.partition(INDEX_END)
+    return (before, after) if end else None
+
+
 def _indexed_readme(cwd: str | Path) -> tuple[Path, str, str] | None:
     readme = rules_dir(cwd) / "README.md"
     if not readme.is_file():
         return None
     text = readme.read_text(encoding="utf-8-sig")
-    before, start, rest = text.partition(INDEX_START)
-    _, end, after = rest.partition(INDEX_END)
-    if not (start and end):
+    parts = _split_index(text)
+    if parts is None:
         return None
+    before, after = parts
     return readme, text, f"{before}{INDEX_START}\n{render_index(cwd)}\n{INDEX_END}{after}"
 
 
@@ -456,6 +467,19 @@ def adopt_register(cwd: str | Path, source: str, *, dry_run: bool = False) -> Ad
     Relative links inside the moved files are rewritten. Links elsewhere that
     point at the old folder are listed, not edited.
     """
+    preview = _adopt(cwd, source, dry_run=True)
+    if dry_run or preview.issues:
+        return preview
+    directory = rules_dir(cwd)
+    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        with _write_lock(directory):
+            return _adopt(cwd, source, dry_run=False)
+    except TimeoutError as exc:
+        return AdoptResult(issues=[str(exc)])
+
+
+def _adopt(cwd: str | Path, source: str, *, dry_run: bool) -> AdoptResult:
     runtime = resolve_runtime(cwd)
     root = runtime.workspace_root.resolve()
     directory = root / runtime.memory_dir.name / RULES_DIR_NAME
@@ -491,7 +515,7 @@ def adopt_register(cwd: str | Path, source: str, *, dry_run: bool = False) -> Ad
             target = _local_link_target(old, raw)
             if target is None:
                 return match.group(0)
-            target = moving.get(target, target)
+            target = directory if target == origin else moving.get(target, target)
             relative = Path(os.path.relpath(target, new.parent)).as_posix().replace(" ", "%20")
             _, hash_mark, anchor = raw.partition("#")
             return f"{match.group(1)}{relative}{hash_mark}{anchor}{match.group(3)}"
@@ -521,8 +545,8 @@ def adopt_register(cwd: str | Path, source: str, *, dry_run: bool = False) -> Ad
 def _is_template(readme: Path) -> bool:
     """A README nobody has written in; only the generated index may differ."""
     def bare(text: str) -> str:
-        before, _, rest = text.partition(INDEX_START)
-        return (before + rest.partition(INDEX_END)[2]).strip()
+        parts = _split_index(text)
+        return text if parts is None else "".join(parts).strip()
 
     return bare(readme.read_text(encoding="utf-8-sig")) == bare(README_TEMPLATE)
 
@@ -540,7 +564,7 @@ def _adopt_issues(rewritten: Mapping[Path, str], moving: Mapping[Path, Path], ro
     for new, text in rewritten.items():
         for match in _LINK_RE.finditer(text):
             target = _local_link_target(new, match.group(2))
-            if target is None or target in rewritten:
+            if target is None or target in rewritten or target == new.parent:
                 continue
             if target in moving or not target.exists():
                 report.errors.append(f"{new.name}: broken link {match.group(2)}")
@@ -672,14 +696,23 @@ def _decision_issues(cwd: str | Path, decision: str) -> list[str]:
 def _set_fields(rule: Rule, updates: Mapping[str, str]) -> None:
     lines = rule.path.read_text(encoding="utf-8-sig").splitlines()
     start = rule.line  # index of the first line after the heading
-    end = start
-    while end < len(lines) and not (lines[end].startswith("#") or _ANCHOR_LINE_RE.match(lines[end])):
+    end, fenced = start, False
+    while end < len(lines):
+        if lines[end].lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and (lines[end].startswith("#") or _ANCHOR_LINE_RE.match(lines[end])):
+            break
         end += 1
     block = lines[start:end]
     for name, value in updates.items():
         line = f"- **{name}:** {value}"
-        found = next((i for i, text in enumerate(block)
-                      if (m := _FIELD_RE.match(text)) and m.group(1).strip() == name), None)
+        found, fenced = None, False
+        for i, text in enumerate(block):
+            if text.lstrip().startswith("```"):
+                fenced = not fenced
+            elif not fenced and (m := _FIELD_RE.match(text)) and m.group(1).strip() == name:
+                found = i
+                break
         if found is None:
             last = max((i for i, text in enumerate(block) if text.startswith(("- **", "  "))), default=0)
             block.insert(last + 1, line)
@@ -791,6 +824,8 @@ def rule_reference_issues(cwd: str | Path, ids: Iterable[str]) -> RulesReport:
         rule = by_id.get(rule_id)
         if sum(item.id == rule_id for item in rules) > 1:
             report.errors.append(f"{rule_id} is defined twice in the register")
+        elif rule is not None and rule.repeated:
+            report.errors.append(f"{rule_id} has field {rule.repeated[0]} twice; fix it first")
         elif rule is None:
             report.errors.append(f"{rule_id} is not in the register")
         elif rule.successor:
