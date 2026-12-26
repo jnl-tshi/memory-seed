@@ -8,7 +8,9 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
+from memory_seed.adr import promote_decision, record_reviewed_no_change, transition_adr
 from memory_seed.core import apply_link_retract
+from memory_seed.esr import _adr_head_reviews
 from memory_seed.link_autoclassify import approve_link
 from memory_seed.mcp_server import call_tool
 from memory_seed.packet_draft import build_draft, format_report, new_draft, update_draft
@@ -168,6 +170,27 @@ class PacketDraftTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.approve(kind, minute)
         self.approve("related", 1)
+
+    def test_approved_successor_of_an_adr_head_is_queued_until_reviewed(self) -> None:
+        accepted = promote_decision(
+            self.root, adr_id="adr_cancelled", source_entry_id="mse_draftold001", source_decision="d1",
+            title="Invoice rounding", topics=(), user_initials="JN", agent_type="codex",
+            source="write-time", timestamp="2026-08-01T13:00:00")
+        self.assertTrue(accepted.ok, accepted.issues)
+        moved = transition_adr(
+            self.root, adr_id="adr_cancelled", status="accepted", decision_ref="mse_draftold001:d1",
+            update_entry_id="mse_draftold001", expected_previous_status="proposed",
+            source="write-time", timestamp="2026-08-01T14:00:00")
+        self.assertTrue(moved.ok, moved.issues)
+        self.assertEqual([], _adr_head_reviews(self.root))
+        self.approve("related", 0)
+        self.assertEqual([], _adr_head_reviews(self.root))
+        self.approve("replaces", 1)
+        self.assertIn("approved replaces successor mse_draftnew001", " ".join(_adr_head_reviews(self.root)))
+        self.assertTrue(record_reviewed_no_change(
+            self.root, adr_id="adr_cancelled", entry_id="mse_draftnew001", reason="Still holds.",
+            timestamp="2026-08-03T09:00:00").ok)
+        self.assertEqual([], _adr_head_reviews(self.root))
 
     def test_approving_a_retracted_link_writes_nothing(self) -> None:
         written = self.root / self.approve("related", 0)["file"]

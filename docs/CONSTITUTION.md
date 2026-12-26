@@ -257,7 +257,8 @@ ordinary proposal work.
   full weight. Machine edges never move an ADR's authoritative decision: an edge onto an ADR member only
   enters the ADR review queue. **A suggested link may also be approved** by the orchestrator or the user
   (`memory-seed link approve`): it is written the same way, as an appended retractable `source: derived` edge
-  that records the approver in `approved_by`, and it never moves an ADR head either.
+  that records the approver in `approved_by`, and it never moves an ADR head: an approved `replaces` or builds-on edge onto an ADR's
+  current decision enters the same review queue.
 <!-- constitution-ref: constitution:v2#draft-format -->
 - **Typed DRAFTS session-entry format** and append-only chronology (`session_logging.md`). The `D`
   denotes either a **Decision** or **Documentation** record under `### Records`; every record states

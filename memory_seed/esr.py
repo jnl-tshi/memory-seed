@@ -542,7 +542,7 @@ def _adr_sweep_candidates(
 
 
 def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> list[str]:
-    """ADRs whose authoritative head has an agreed `refines` successor.
+    """ADRs whose authoritative head has an agreed `refines` or approved successor.
 
     A mechanical fact, reported the way `needs-diagram-review` reports a diagram
     invalidated by evolution: if the decision an ADR is headed by has been
@@ -581,6 +581,9 @@ def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> l
             else augment_chunks_with_link_sidecars(extract_memory_chunks(cwd, granularity="entry"), cwd)
         )
         spine = build_refines_spine(chunks)
+        from .link_autoclassify import approved_successors
+
+        approved = approved_successors(cwd, chunks)
 
         primary: list[str] = []
         secondary: list[str] = []
@@ -604,7 +607,22 @@ def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> l
                     f"{_render_decision_key(key)} - propose a revision or record "
                     "reviewed-no-change"
                 )
-            if heads:
+            answered = max(
+                (event.timestamp[:16].replace("T", " ") for event in record.events
+                 if event.kind == "reviewed-no-change"),
+                default="",
+            )
+            flagged = bool(heads)
+            for source, kind, target, ordinal, written in approved:
+                if not parts or target != parts[0] or ordinal not in ("", parts[1] or "d1") or written <= answered:
+                    continue
+                label = "replaces" if kind == "replaces" else "builds-on"
+                primary.append(
+                    f"ADR {record.adr_id}: head {head} has an approved {label} successor "
+                    f"{source} - propose a revision or record reviewed-no-change"
+                )
+                flagged = True
+            if flagged:
                 # The secondary line's parenthetical would be false here, and
                 # the ADR is already queued for the stronger reason.
                 continue
@@ -1551,7 +1569,7 @@ def format_esr_report(report: EsrReport) -> str:
     if report.adr_head_reviews:
         lines.append("## ADR review queue")
         lines.append(
-            "A `refines` successor on an ADR's head is a mechanical fact, not a verdict: the "
+            "A `refines` or approved successor on an ADR's head is a mechanical fact, not a verdict: the "
             "concern's current form moved and the ADR did not. Nothing here moves a head - "
             "answer each with an authored revision, or by recording reviewed-no-change."
         )

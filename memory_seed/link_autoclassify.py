@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -486,6 +487,35 @@ def _live_kinds(chunk: Any, entry_id: str, source_ordinal: str, target_ordinal: 
         if kind not in named and any(str(ref).split()[0] == entry_id for ref in getattr(chunk, key)):
             kinds.add(kind)
     return kinds
+
+
+def approved_successors(cwd: str | Path, chunks: Sequence[Any]) -> list[tuple[str, str, str, str, str]]:
+    """Live approved lifecycle edges: (source, kind, target entry, target ordinal, written at)."""
+    from .core import (
+        _ENTRY_ID_RE,
+        _ENTRY_TS_YAML_RE,
+        _frontmatter_list_refs,
+        MEMORY_DIR_NAME,
+        resolve_runtime,
+    )
+
+    links = resolve_runtime(cwd).workspace_root / MEMORY_DIR_NAME / "sessions" / "links"
+    by_entry = {chunk.entry_id: chunk for chunk in chunks if chunk.entry_id}
+    found = []
+    for path in sorted(links.rglob("*.md")):
+        for written, body in _ENTRY_TS_YAML_RE.findall(path.read_text(encoding="utf-8")):
+            entry = _ENTRY_ID_RE.search(body)
+            chunk = by_entry.get(entry.group(1)) if entry else None
+            if chunk is None or not re.search(r"^approved_by:", body, re.MULTILINE):
+                continue
+            for kind in ("evolves", "replaces"):
+                for ref in _frontmatter_list_refs(body, kind):
+                    if ref.ok and kind in _live_kinds(
+                        chunk, ref.entry_id, ref.source_decision or "", ref.decision or "",
+                    ):
+                        source = chunk.entry_id + (f":{ref.source_decision}" if ref.source_decision else "")
+                        found.append((source, kind, ref.entry_id, ref.decision or "", written))
+    return found
 
 
 def verify_link(
