@@ -48,6 +48,12 @@ from .semantic_cache import (
 )
 
 
+# Oldest-first keeps results at or above this share of the best match. Measured on
+# "Task Packet": 0.3 reached unrelated May work, and 0.5 dropped the earliest
+# late-June entry, which describes the idea without using the phrase.
+OLDEST_MIN_RELEVANCE = 0.4
+
+
 def resolve_semantic_provider(
     query: str,
     override: Any = None,
@@ -83,7 +89,9 @@ def search_memory(
     recency_floor: float = RECENCY_FLOOR,
     semantic_enabled: bool = True,
     embedding_provider: Any = None,
-    granularity: str = "decision",
+    granularity: str | None = None,
+    order: str = "relevance",
+    min_relevance: float = OLDEST_MIN_RELEVANCE,
     user: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
@@ -124,8 +132,24 @@ def search_memory(
     until `memory-seed ranking-ab --signal attention` passes on real accumulated
     usage - until then the signal is exposure-only (`attention_score` /
     `fetch_count` / `last_fetch` on every result row).
+
+    ``order="oldest"`` answers "what was this originally for?". It keeps results
+    scoring at least ``min_relevance`` of the best match, or containing the
+    query as an exact phrase, and lists them oldest first. Recency, supersession
+    damping, successor boost and attention boost are all switched off, because
+    each of them pushes an original decision down. ``granularity`` defaults to
+    ``entry`` here, so text in a Summary or Follow-up counts.
     """
     from .semantic_cache import normalize_preferred_keywords
+
+    if order not in ("relevance", "oldest"):
+        raise ValueError("Invalid order; expected 'relevance' or 'oldest'")
+    if not 0.0 <= min_relevance <= 1.0:
+        raise ValueError("Invalid min_relevance; expected a number from 0 to 1")
+    oldest = order == "oldest"
+    if oldest:
+        recency_enabled = supersession_damping = replacing_successor_boost = attention_boost = False
+    granularity = granularity or ("entry" if oldest else "decision")
 
     normalised_preferences = normalize_preferred_keywords(preferred_keywords or ())
     provider, provider_name, fallback_reason = resolve_semantic_provider(
@@ -145,7 +169,7 @@ def search_memory(
         query,
         cwd,
         preferred_keywords=normalised_preferences,
-        top_k=top_k,
+        top_k=len(chunks) if oldest else top_k,
         today=today or date.today(),
         lambda_days=lambda_days,
         recency_enabled=recency_enabled,
@@ -162,6 +186,12 @@ def search_memory(
         chunks=chunks,
         topics=topic_filter,
     )
+    top_score = None
+    matched_count = 0
+    if oldest:
+        top_score = max((result.final_score for result in ranked), default=0.0)
+        ranked = _oldest_first(query, ranked, min_relevance)
+        matched_count = len(ranked)
     payload = format_search_results(
         query,
         ranked,
@@ -181,7 +211,9 @@ def search_memory(
     # result is a real match. Bands come from the score distribution (absolute floor plus
     # the gap to the pack), so "not recorded" becomes a tool-reported fact an agent may
     # repeat rather than a judgement it has to make from raw floats.
-    _classify_relevance(payload)
+    _classify_relevance(payload, top_score=top_score)
+    if oldest:
+        payload.update(order=order, min_relevance=min_relevance, matched_count=matched_count)
     # Attention exposure (attention-retrieval-signal-proposal.md): decayed
     # fetch-frequency per entry, shown beside the lifecycle heads so "most
     # looked-at" and "most evolved" read side by side. Read-only metadata in the
@@ -225,7 +257,38 @@ RELEVANCE_FLOOR = 0.0
 RELEVANCE_STRONG_RATIO = 0.55
 
 
-def _classify_relevance(payload: dict[str, Any]) -> None:
+def _oldest_first(
+    query: str, ranked: list[RankedMemoryChunk], min_relevance: float
+) -> list[RankedMemoryChunk]:
+    """Gate ranked results on relevance, then sort them oldest first.
+
+    The gate is needed because semantic similarity gives nearly every chunk a
+    positive score, so sorting the whole ranking by date would list unrelated
+    early work. It reads ``match_score``, which no age or replacement penalty
+    touches.
+    """
+    cutoff = min_relevance * max((result.match_score for result in ranked), default=0.0)
+    phrase = " ".join(query.split()).casefold()
+    # Whole words, optionally plural: "fuse" must not match "refused".
+    exact = re.compile(rf"(?<!\w){re.escape(phrase)}s?(?!\w)") if phrase else None
+    kept = [
+        result
+        for result in ranked
+        if (result.match_score > 0 and result.match_score >= cutoff)
+        or (exact and exact.search(" ".join(result.chunk.text.split()).casefold()))
+    ]
+    return sorted(
+        kept,
+        key=lambda result: (
+            result.chunk.session_date,
+            result.chunk.entry_datetime or datetime.min,
+            result.chunk.source_path,
+            result.chunk.start_line,
+        ),
+    )
+
+
+def _classify_relevance(payload: dict[str, Any], *, top_score: float | None = None) -> None:
     """Attach `relevance` per result and `no_match_above_threshold` to the payload.
 
     Deterministic and explainable (Constitution §3 - a stated rule, not a hidden score):
@@ -251,7 +314,9 @@ def _classify_relevance(payload: dict[str, Any]) -> None:
         )
         payload["relevance_calibrated"] = False
         return
-    top = max(float(row.get("score") or 0.0) for row in results)
+    # Oldest-first returns a date-ordered slice, so the caller passes the best
+    # score of the whole ranking rather than of the rows that happen to be shown.
+    top = top_score if top_score is not None else max(float(row.get("score") or 0.0) for row in results)
     for row in results:
         score = float(row.get("score") or 0.0)
         if score >= RELEVANCE_FLOOR and top > 0 and score >= RELEVANCE_STRONG_RATIO * top:
