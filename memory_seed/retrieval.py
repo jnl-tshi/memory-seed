@@ -48,8 +48,9 @@ from .semantic_cache import (
 )
 
 
-# Oldest-first keeps results at or above this share of the best match. Chosen on
-# "Task Packet": 0.5 dropped the late-June origin, 0.3 reached unrelated May work.
+# Oldest-first keeps results at or above this share of the best match. Measured on
+# "Task Packet": 0.3 reached unrelated May work, and 0.5 dropped the earliest
+# late-June entry, which describes the idea without using the phrase.
 OLDEST_MIN_RELEVANCE = 0.4
 
 
@@ -268,11 +269,13 @@ def _oldest_first(
     """
     cutoff = min_relevance * max((result.match_score for result in ranked), default=0.0)
     phrase = " ".join(query.split()).casefold()
+    # Whole words, optionally plural: "fuse" must not match "refused".
+    exact = re.compile(rf"(?<!\w){re.escape(phrase)}s?(?!\w)") if phrase else None
     kept = [
         result
         for result in ranked
         if (result.match_score > 0 and result.match_score >= cutoff)
-        or (phrase and phrase in " ".join(result.chunk.text.split()).casefold())
+        or (exact and exact.search(" ".join(result.chunk.text.split()).casefold()))
     ]
     return sorted(
         kept,

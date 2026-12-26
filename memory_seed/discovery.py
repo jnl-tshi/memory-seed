@@ -26,6 +26,7 @@ steps emit privacy-minimal operational events to the repository telemetry store.
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,16 @@ def _decision_index(cwd: str | Path) -> dict[str, Any]:
     return {chunk.chunk_id: chunk for chunk in load_corpus(cwd, granularity="decision")}
 
 
+def _has_record(chunk: Any, ref: str) -> bool:
+    """Whether a pin on ``ref`` will resolve: the chunk is that record, or holds it."""
+    from .core import entry_body_records
+
+    if chunk is not None and chunk.chunk_id == ref:
+        return True
+    ordinal = ref.rsplit(":", 1)[1]
+    return chunk is not None and any(record.ordinal == ordinal for record in entry_body_records(chunk.text))
+
+
 def _search_pins(
     cwd: str | Path,
     query: str,
@@ -80,16 +91,23 @@ def _search_pins(
         query,
         cwd,
         preferred_keywords=list(keywords),
-        top_k=limit,
+        # Oldest-first takes every relevant hit and cuts below: the earliest ones are
+        # often legacy entries with no record to pin, which would use up the limit.
+        top_k=sys.maxsize if order == "oldest" else limit,
         granularity="decision",
         order=order,
         min_relevance=OLDEST_MIN_RELEVANCE if min_relevance is None else min_relevance,
     )
     pins: list[dict[str, Any]] = []
     hits: list[dict[str, Any]] = []
+    index = _decision_index(cwd) if order == "oldest" else {}
     for row in result.get("results", []):
+        if len(pins) >= limit:
+            break
         ref = _decision_ref(str(row.get("chunk_id", "")))
         if not _DECISION_REF_RE.match(ref) or any(pin["id"] == ref for pin in pins):
+            continue
+        if order == "oldest" and not _has_record(index.get(str(row.get("chunk_id", ""))), ref):
             continue
         pins.append(
             {

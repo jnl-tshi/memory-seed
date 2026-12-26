@@ -78,6 +78,39 @@ class OldestFirstSearchTests(unittest.TestCase):
     def test_exact_phrase_passes_a_strict_cutoff(self):
         self.assertIn("mse_phraseonly000000", self.ids(self.search(order="oldest", min_relevance=1.0)))
 
+    def test_exact_phrase_matches_whole_words_and_plurals(self):
+        sessions = self.cwd / ".memory-seed" / "sessions"
+        (sessions / "2026-05-01.md").write_text(
+            entry("mse_refused000000000", "2026-05-01 09:00", "Access", decision("The request was refused.")),
+            encoding="utf-8",
+        )
+        (sessions / "2026-05-02.md").write_text(
+            entry("mse_plural0000000000", "2026-05-02 09:00", "Caches", decision("Two widget caches.")),
+            encoding="utf-8",
+        )
+        self.assertNotIn("mse_refused000000000", self.ids(self.search("fuse", order="oldest")))
+        self.assertIn("mse_plural0000000000", self.ids(self.search(order="oldest", min_relevance=1.0)))
+
+    def test_discovery_skips_early_hits_that_cannot_be_pinned(self):
+        profile = Path(".memory-seed/retrieval-profiles/design-discovery/v2.yaml")
+        target = self.cwd / profile
+        target.parent.mkdir(parents=True)
+        repo = Path(__file__).resolve().parents[1]
+        shutil.copy(repo / profile, target)
+        (self.cwd / "docs").mkdir()
+        shutil.copy(repo / "docs" / "CONSTITUTION.md", self.cwd / "docs" / "CONSTITUTION.md")
+        sessions = self.cwd / ".memory-seed" / "sessions"
+        (sessions / "2026-05-03.md").write_text(
+            "".join(
+                entry(f"ms-0000000{n}", f"2026-05-03 09:0{n}", "Widget cache note", "A widget cache note.")
+                for n in range(1, 7)
+            ),
+            encoding="utf-8",
+        )
+        result = discovery.discovery_evidence(self.cwd, query=QUERY, order="oldest")
+        self.assertFalse(result["empty"])
+        self.assertEqual(result["search_hits"][0]["ref"], "mse_original00000000:d1")
+
     def test_top_k_applies_after_the_date_sort(self):
         payload = self.search(order="oldest", top_k=1)
         self.assertEqual(self.ids(payload), ["mse_original00000000"])
