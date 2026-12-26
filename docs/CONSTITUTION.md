@@ -1,6 +1,6 @@
 # Memory Seed Constitution
 
-**Version:** 2.6 — **RATIFIED 2026-12-25** by JNL. Changes go through [Governance](#11-governance).
+**Version:** 2.7 — **RATIFIED 2026-12-25** by JNL. Changes go through [Governance](#11-governance).
 **Status:** Living document. Its substance changes only by amendment; the version also increments for
 evolution-class corrections, so the log below is a complete version history (see
 [Governance](#11-governance)).
@@ -255,7 +255,10 @@ ordinary proposal work.
   written only when two independent classification runs agree. Retrieval scales a machine `replaces` by its
   confidence; an optional appended human `verified:` record (`memory-seed link verify`) raises an edge to
   full weight. Machine edges never move an ADR's authoritative decision: an edge onto an ADR member only
-  enters the ADR review queue.
+  enters the ADR review queue. **A suggested link may also be approved** by the orchestrator or the user
+  (`memory-seed link approve`): it is written the same way, as an appended retractable `source: derived` edge
+  that records the approver in `approved_by`, and it never moves an ADR head: an approved `replaces` or builds-on edge onto an ADR's
+  current decision enters the same review queue.
 <!-- constitution-ref: constitution:v2#draft-format -->
 - **Typed DRAFTS session-entry format** and append-only chronology (`session_logging.md`). The `D`
   denotes either a **Decision** or **Documentation** record under `### Records`; every record states
@@ -413,6 +416,7 @@ and say so.
 
 | Version | Date | Change | Ratified by |
 |---|---|---|---|
+| 2.7 | 2026-12-25 | **Evolution (policy change, not an amendment): approved link suggestions.** The §4 `link-corrections` clause admits a second way to write a derived edge: the orchestrator or user approves a suggested link, which records `approved_by`. Requested and ratified by JNL with the Task Packet draft plan. |
 | 2.6 | 2026-12-25 | **Amendment (additive): business rules in the authority order.** Adds the `business-rules` clause under control-plane precedence: rules own what the product does, ADRs how; a rule prevails over a brief; a rule/ADR conflict is flagged to the user. | JNL (answered "Ratify as written", 2026-12-25) |
 | 2.5 | 2026-09-27 | **Evolution (structural, not an amendment): per-clause topic tags.** Five clauses that no ADR binds gain a `constitution-topics` HTML-comment marker directly under their anchor, naming the controlled-vocabulary topics they govern (`adr-ledger-v2-migration`, `temporary-reflection-expiry`, `hosted-curated-removal`, `trust-first`, `lexical-normalization`). No clause text changes: the markers are invisible when rendered and are verified by a markers-stripped comparison. Retrieval now selects the relevant clauses instead of the whole document. It maps a topic to clauses through the ADRs that bind them (topics × governing/supporting bindings, derived at read time) and through these markers for the clauses no ADR reaches. The whole document is only the fallback when nothing matches. | JNL (approved the design-discovery evidence plan, 2026-09-27) |
 | 2.4 | 2026-09-25 | **Evolution (policy change, not an amendment): automatic lifecycle-link classification.** The §4 `link-corrections` clause drops the human gate on machine-suggested edges. Validated machine verdicts are now written as live, retractable `source: derived` edges carrying confidence and a grounding quote; `replaces`/`refines` need two agreeing runs; retrieval scales a machine `replaces` by its confidence; a human `verified:` record raises an edge to full weight; machine edges never move ADR heads. Invariant #2's per-edge approval clause (1.2) is unchanged: it governs editing entry YAML, which the automatic path never does. | JNL (explicit decision in the 2026-09-25 Codex session, confirmed live 2026-09-25) |

@@ -25,7 +25,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -541,8 +541,13 @@ def _adr_sweep_candidates(
         return []
 
 
+def _instant(stamp: str) -> datetime:
+    """An aware datetime; a stamp with no offset is local time."""
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone()
+
+
 def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> list[str]:
-    """ADRs whose authoritative head has an agreed `refines` successor.
+    """ADRs whose authoritative head has an agreed `refines` or approved successor.
 
     A mechanical fact, reported the way `needs-diagram-review` reports a diagram
     invalidated by evolution: if the decision an ADR is headed by has been
@@ -561,7 +566,7 @@ def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> l
     behind is further behind, not differently behind.
     """
     try:
-        from .adr import adr_membership, iter_adrs
+        from .adr import _parse_adr_timestamp, adr_membership, iter_adrs
 
         records = list(iter_adrs(cwd))
         if not records:
@@ -581,6 +586,9 @@ def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> l
             else augment_chunks_with_link_sidecars(extract_memory_chunks(cwd, granularity="entry"), cwd)
         )
         spine = build_refines_spine(chunks)
+        from .link_autoclassify import approved_successors
+
+        approved = approved_successors(cwd, chunks)
 
         primary: list[str] = []
         secondary: list[str] = []
@@ -604,7 +612,23 @@ def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> l
                     f"{_render_decision_key(key)} - propose a revision or record "
                     "reviewed-no-change"
                 )
-            if heads:
+            # ADR events are UTC and link headings local time, so both are compared
+            # as instants.
+            answered = max(
+                (_parse_adr_timestamp(event.timestamp) for event in record.events if event.kind == "reviewed-no-change" and _parse_adr_timestamp(event.timestamp)),
+                default=None,
+            )
+            flagged = bool(heads)
+            for source, kind, target, ordinal, written in approved:
+                if not parts or target != parts[0] or ordinal not in ("", parts[1] or "d1") or (answered and _instant(written) <= answered):
+                    continue
+                label = "replaces" if kind == "replaces" else "builds-on"
+                primary.append(
+                    f"ADR {record.adr_id}: head {head} has an approved {label} successor "
+                    f"{source} - propose a revision or record reviewed-no-change"
+                )
+                flagged = True
+            if flagged:
                 # The secondary line's parenthetical would be false here, and
                 # the ADR is already queued for the stronger reason.
                 continue
@@ -1551,7 +1575,7 @@ def format_esr_report(report: EsrReport) -> str:
     if report.adr_head_reviews:
         lines.append("## ADR review queue")
         lines.append(
-            "A `refines` successor on an ADR's head is a mechanical fact, not a verdict: the "
+            "A `refines` or approved successor on an ADR's head is a mechanical fact, not a verdict: the "
             "concern's current form moved and the ADR did not. Nothing here moves a head - "
             "answer each with an authored revision, or by recording reviewed-no-change."
         )

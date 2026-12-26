@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -284,8 +285,7 @@ def apply_auto_links(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Write the planned edges as live link-sidecar blocks, guarded by links check."""
-    from .core import MEMORY_DIR_NAME, check_session_links, resolve_runtime
-    from .retrieval import diff_graph_snapshots, effective_graph_snapshot
+    from .core import MEMORY_DIR_NAME, resolve_runtime
 
     root = resolve_runtime(cwd).workspace_root
     sessions_dir = root / MEMORY_DIR_NAME / "sessions"
@@ -331,6 +331,18 @@ def apply_auto_links(
         payload["written"] = False
         return payload
 
+    payload["graph_delta"] = _guarded_append(root, blocks, "the automatic write")
+    payload["written"] = True
+    return payload
+
+
+def _guarded_append(
+    root: Path, blocks: dict[Path, list[str]], action: str, verify: Any = None,
+) -> dict[str, Any]:
+    """Append sidecar blocks; restore every file when `links check` then fails."""
+    from .core import check_session_links
+    from .retrieval import diff_graph_snapshots, effective_graph_snapshot
+
     before = effective_graph_snapshot(root)
     originals: dict[Path, str | None] = {}
     try:
@@ -346,9 +358,11 @@ def apply_auto_links(
         errors = [issue for issue in check.issues if getattr(issue, "severity", "error") == "error"]
         if errors:
             raise ValueError(
-                "links check failed after the automatic write; rolled back: "
+                f"links check failed after {action}; rolled back: "
                 + "; ".join(f"{issue.kind}: {issue.detail}" for issue in errors[:5])
             )
+        if verify is not None:
+            verify()
     except Exception:
         for path, text in originals.items():
             if text is None:
@@ -356,10 +370,177 @@ def apply_auto_links(
             else:
                 path.write_text(text, encoding="utf-8", newline="\n")
         raise
-    after = effective_graph_snapshot(root)
-    payload["written"] = True
-    payload["graph_delta"] = diff_graph_snapshots(before, after)
-    return payload
+    return diff_graph_snapshots(before, effective_graph_snapshot(root))
+
+
+APPROVED_KINDS = {"related": "related_entries", "evolves": "evolves", "replaces": "replaces"}
+
+
+def approve_link(
+    cwd: str | Path,
+    source: str,
+    target: str,
+    *,
+    kind: str,
+    approved_by: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Write one suggested link that an orchestrator or user approved.
+
+    ``source`` and ``target`` are record ids (``entry_id`` or ``entry_id:dN``);
+    the source is the newer decision.  The block is appended, retractable and
+    names its approver.  It never moves an ADR head.
+    """
+    from .core import _ENTRY_ID_RE, _ENTRY_TS_YAML_RE, MEMORY_DIR_NAME, resolve_runtime
+    from .retrieval import load_corpus
+
+    if kind not in APPROVED_KINDS:
+        raise ValueError(f"--as must be one of {', '.join(APPROVED_KINDS)}")
+    approver = approved_by.strip()
+    if not approver or "\n" in approver:
+        raise ValueError("--by must name who approved the link")
+    root = resolve_runtime(cwd).workspace_root
+    corpus = load_corpus(root, granularity="decision")
+    records = {chunk.chunk_id: chunk for chunk in corpus if chunk.entry_id}
+    counts: dict[str, int] = {}
+    for chunk in records.values():
+        counts[chunk.entry_id] = counts.get(chunk.entry_id, 0) + 1
+
+    def resolve(ref: str) -> tuple[Any, str]:
+        entry_id, _, ordinal = ref.partition(":")
+        match = records.get(ref) if ordinal else None
+        if match is None and ordinal in ("", "d1") and counts.get(entry_id) == 1:
+            match = next(item for item in records.values() if item.entry_id == entry_id)
+        if match is None:
+            raise LookupError(f"no record {ref}; name a decision as <entry_id>:dN")
+        return match, ordinal
+
+    newer, source_ordinal = resolve(source)
+    older, target_ordinal = resolve(target)
+    if newer.entry_id == older.entry_id:
+        raise ValueError("a link needs two different entries")
+    stamp = now or datetime.now()
+    prefix = f"{source_ordinal} -> " if source_ordinal and counts[newer.entry_id] > 1 else ""
+    ref = prefix + older.entry_id
+    if target_ordinal and counts[older.entry_id] > 1:
+        ref += f":{target_ordinal}"
+    if kind == "evolves":
+        ref += " (builds-on)"
+    session_date = str(newer.session_date)
+    block = "\n".join([
+        f"## {stamp.strftime('%Y-%m-%d %H:%M')} - Approved link",
+        "",
+        "```yaml",
+        f"entry_id: {newer.entry_id}",
+        "source: derived",
+        'classified_by: "task-packet suggestion"',
+        f"approved_by: {_yaml_quote(approver)}",
+        f"{APPROVED_KINDS[kind]}:",
+        f"  - {ref}",
+        "```",
+        "",
+    ])
+    path = _sidecar_path(root / MEMORY_DIR_NAME / "sessions", session_date)
+    pair = (older.entry_id, source_ordinal, target_ordinal)
+    live = _live_kinds(newer, *pair)
+    if live & ({"related"} if kind == "related" else {"evolves", "replaces"}):
+        raise ValueError(f"{newer.chunk_id} and {older.chunk_id} are already linked ({', '.join(sorted(live))})")
+    heading = stamp.strftime('%Y-%m-%d %H:%M')
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    for written, body in _ENTRY_TS_YAML_RE.findall(existing):
+        found = _ENTRY_ID_RE.search(body)
+        if written == heading and found and found.group(1) == newer.entry_id:
+            raise ValueError(
+                f"a link block for {newer.entry_id} was already written at {heading}, and two blocks "
+                "cannot share a minute; approve this one in a minute"
+            )
+
+    def effective() -> None:
+        after = next(
+            item for item in load_corpus(root, granularity="decision") if item.chunk_id == newer.chunk_id
+        )
+        if ("related" if kind == "related" else kind) not in _live_kinds(after, *pair):
+            raise ValueError("the link would have no effect (it was retracted earlier); nothing was written")
+
+    delta = _guarded_append(root, {path: [block]}, "the approved link", effective)
+    return {
+        "source": newer.entry_id,
+        "ref": ref,
+        "kind": APPROVED_KINDS[kind],
+        "approved_by": approver,
+        "file": path.relative_to(root).as_posix(),
+        "graph_delta": delta,
+    }
+
+
+def _live_kinds(chunk: Any, entry_id: str, source_ordinal: str, target_ordinal: str) -> set[str]:
+    """The kinds of live edge from ``chunk`` to that record."""
+    kinds = set()
+    named = set()
+    for kind, source, target, ordinal, *_ in chunk.decision_edges:
+        if target != entry_id:
+            continue
+        named.add(kind)
+        if source in ("", source_ordinal or "d1") and ordinal in ("", target_ordinal or "d1"):
+            kinds.add(kind)
+    for kind, key in (("related", "related_entries"), ("evolves", "evolves"), ("replaces", "replaces")):
+        if kind not in named and any(str(ref).split()[0] == entry_id for ref in getattr(chunk, key)):
+            kinds.add(kind)
+    return kinds
+
+
+def approved_successors(cwd: str | Path, chunks: Sequence[Any]) -> list[tuple[str, str, str, str, str]]:
+    """Live approved lifecycle edges: (source, kind, target entry, target ordinal, written at)."""
+    from .core import (
+        _ENTRY_ID_RE,
+        _ENTRY_TS_YAML_RE,
+        _frontmatter_list_refs,
+        _frontmatter_list_region,
+        _parse_retract,
+        MEMORY_DIR_NAME,
+        resolve_runtime,
+    )
+
+    links = resolve_runtime(cwd).workspace_root / MEMORY_DIR_NAME / "sessions" / "links"
+    by_entry = {chunk.entry_id: chunk for chunk in chunks if chunk.entry_id}
+    blocks = []
+    retracted: dict[str, list[tuple[str, Any]]] = {}
+    for path in sorted(links.rglob("*.md")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue  # the sidecar reader skips it too; `links check` reports it
+        for written, body in _ENTRY_TS_YAML_RE.findall(text):
+            entry = _ENTRY_ID_RE.search(body)
+            if entry:
+                blocks.append((written, body, entry))
+                for line in _frontmatter_list_region(body, "retracts").splitlines():
+                    parsed = _parse_retract(line.strip()[2:]) if line.strip().startswith("- ") else None
+                    if parsed and parsed.ok and parsed.ref is not None:
+                        retracted.setdefault(entry.group(1), []).append((written, parsed))
+    found = []
+    for written, body, entry in blocks:
+        chunk = by_entry.get(entry.group(1)) if entry else None
+        if chunk is None or not re.search(r"^approved_by:", body, re.MULTILINE):
+            continue
+        for kind in ("evolves", "replaces"):
+            for ref in _frontmatter_list_refs(body, kind):
+                if not ref.ok or kind not in _live_kinds(
+                    chunk, ref.entry_id, ref.source_decision or "", ref.decision or "",
+                ):
+                    continue
+                # A retraction written after the approval withdraws it, even
+                # when a retyped edge of the same kind replaces it.
+                if any(
+                    later >= written and old.kind == kind and old.ref.entry_id == ref.entry_id
+                    # the exact pair: a sibling decision's approval stands
+                    and (old.ref.source_decision, old.ref.decision) == (ref.source_decision, ref.decision)
+                    for later, old in retracted.get(chunk.entry_id, ())
+                ):
+                    continue
+                source = chunk.entry_id + (f":{ref.source_decision}" if ref.source_decision else "")
+                found.append((source, kind, ref.entry_id, ref.decision or "", written))
+    return found
 
 
 def verify_link(

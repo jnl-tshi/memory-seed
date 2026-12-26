@@ -71,6 +71,7 @@ MUTATING_TOOL_NAMES = frozenset(
         "memory_rules_withdraw",
         "memory_adr_reviewed",
         "memory_link_retract",
+        "memory_link_approve",
         "memory_decision_provenance_bind",
         "memory_telemetry_migrate",
     }
@@ -412,6 +413,38 @@ TOOLS: list[dict[str, Any]] = [
                 "cwd": {"type": "string", "default": "."},
             },
             "required": ["packet_path"], "additionalProperties": False,
+        },
+    },
+    {
+        "name": "memory_task_packet_draft",
+        "description": "Build a Task Packet over a few rounds from an objective, files and handoff type. Returns the proposed index, evidence, every open problem at once, link suggestions for the orchestrator, and the dispatch and binding to render. Pass the returned draft back to revise it. Read-only: MCP never writes a file.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "draft": {"type": "object"},
+                "objective": {"type": "string"},
+                "handoff": {"type": "string", "enum": ["implementation", "sdd", "review", "spawned-session", "other"]},
+                **{name: {"type": "array", "items": {"type": "string"}}
+                   for name in ("files", "checks", "include", "exclude", "forbidden", "non_goals")},
+                "base_branch": {"type": "string"}, "owner": {"type": "string"}, "agent_type": {"type": "string"},
+                "cwd": {"type": "string", "default": "."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "memory_link_approve",
+        "description": "Write one link suggestion that you or the user approve: an appended, retractable, derived edge that records the approver. It never moves an ADR head. WRITES a link sidecar.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "the newer record, <entry_id>:dN"},
+                "target": {"type": "string", "description": "the older record, <entry_id>:dN"},
+                "as": {"type": "string", "enum": ["related", "evolves", "replaces"]},
+                "by": {"type": "string"},
+                "cwd": {"type": "string", "default": "."},
+            },
+            "required": ["source", "target", "as", "by"], "additionalProperties": False,
         },
     },
     {
@@ -1500,6 +1533,33 @@ def call_tool(
         # write the returned packet there before spawning the worker.
         return {"ok": True, **payload, "packet": packet, "packet_written": False,
                 "caller_must_save_packet_to": args["packet_path"]}
+
+    if name == "memory_task_packet_draft":
+        from .packet_draft import build_draft, draft_changes, new_draft, update_draft
+
+        fields = ("objective", "handoff", "files", "checks", "include", "exclude",
+                  "forbidden", "non_goals", "base_branch", "owner", "agent_type")
+        try:
+            state = update_draft(args.get("draft") or new_draft(),
+                                 draft_changes({name: args.get(name) for name in fields}))
+            report = build_draft(args.get("cwd", "."), state)
+        except (OSError, ValueError, LookupError) as exc:
+            return {"ok": False, "error": {"code": "invalid_input", "message": str(exc), "stage": "input", "details": {}}}
+        return {"ok": True, "draft": state,
+                **{key: value for key, value in report.items() if key != "packet"}}
+
+    if name == "memory_link_approve":
+        from .link_autoclassify import approve_link
+
+        cwd = Path(str(args.get("cwd", "."))).resolve()
+        if not resolve_runtime(cwd).memory_dir.is_dir():
+            return {"ok": False, "written": False, "issues": [f"no Memory Seed runtime at {cwd}"]}
+        try:
+            approved = approve_link(cwd, str(args.get("source", "")), str(args.get("target", "")),
+                                    kind=str(args.get("as", "")), approved_by=str(args.get("by", "")))
+        except (LookupError, OSError, ValueError) as exc:
+            return {"ok": False, "written": False, "issues": [str(exc)]}
+        return {"ok": True, "written": True, **approved}
 
     if name == "memory_task_packet_from_plan":
         from .plan_dispatch import plan_dispatches_from_file

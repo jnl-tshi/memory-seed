@@ -108,6 +108,14 @@ and spawn with its rendered prompt, `task-packet render --handoff <label>` (CLI)
 `memory_task_packet_render` (MCP). The render writes the packet file and prints a client-neutral prompt
 carrying the lite skill, scope, acceptance, evidence and the packet fingerprint.
 
+With no plan to generate a dispatch from, build the packet over a few rounds instead of writing JSON:
+`task-packet draft --draft <file> --objective "..." --files <paths> --handoff <label>`. Each round lists what
+would go in, every open problem at once, and decisions that look connected but are not linked. Revise with
+`--include`, `--exclude`, `--check` and `--non-goal`, then `task-packet render --draft <file> --packet-out
+<packet.json>`. The packet carries a one-line index of related ADRs, business rules and decisions for the
+worker to consult first. Judge the link suggestions yourself; write one you approve with
+`link approve <newer> <older> --as related|evolves|replaces --by <name>`.
+
 | # | Handoff | Seeding | `--handoff` |
 |---|---|---|---|
 | 1 | Session-start summary worker | Lite read-first line only | — |
