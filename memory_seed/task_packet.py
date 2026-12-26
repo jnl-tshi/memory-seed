@@ -83,6 +83,7 @@ CONSTITUTION_PROJECTION_TARGETS = {
 _DISPATCH_KEYS = frozenset(
     {
         "business_rules",
+        "reference_index",
         "schema",
         "version",
         "objective",
@@ -817,6 +818,18 @@ def normalize_task_dispatch(dispatch: Mapping[str, Any]) -> dict[str, Any]:
             if re.fullmatch(r"BR-[0-9]{3,}", rule_id) is None:
                 _fail(f"business_rules[{index}]", "must be a business rule ID such as 'BR-047'")
         normalized["business_rules"] = rule_ids
+    if "reference_index" in dispatch:
+        from .reference_index import INDEX_CAP, KINDS
+
+        index_in = _mapping(dispatch["reference_index"], "reference_index")
+        _exact_keys(index_in, "reference_index", frozenset(KINDS), required=frozenset())
+        normalized["reference_index"] = {
+            kind: _string_list(index_in[kind], f"reference_index.{kind}")
+            for kind in KINDS if kind in index_in
+        }
+        for kind, ids in normalized["reference_index"].items():
+            if len(ids) > INDEX_CAP:
+                _fail(f"reference_index.{kind}", f"lists {len(ids)} records; the index holds at most {INDEX_CAP}")
     if "planning_evidence" in dispatch:
         normalized["planning_evidence"] = _normalize_planning_evidence(dispatch["planning_evidence"])
     if "design_discovery" in dispatch:
@@ -3396,7 +3409,7 @@ def _validate_activation_packet(packet: Mapping[str, Any], cwd: str | Path) -> t
         if packet_version == TASK_PACKET_V2
         else _COMPILED_PACKET_KEYS
     )
-    _exact_keys(packet, "packet", packet_keys | {"business_rules"}, required=packet_keys)
+    _exact_keys(packet, "packet", packet_keys | {"business_rules", "reference_index"}, required=packet_keys)
     canonical_task_packet_json(packet)
     dispatch = normalize_task_dispatch(_mapping(packet.get("dispatch"), "packet.dispatch"))
     _validate_design_discovery(dispatch, cwd)
@@ -3624,6 +3637,19 @@ def _materialize_business_rules(dispatch: Mapping[str, Any], root: Path) -> list
     return result
 
 
+def _materialize_reference_index(dispatch: Mapping[str, Any], root: Path) -> dict[str, list[dict[str, Any]]]:
+    """One line per record the worker may open; unknown ids fail closed."""
+    if not dispatch.get("reference_index"):
+        return {}
+    from .reference_index import materialize_index
+
+    index, missing = materialize_index(root, dispatch["reference_index"])
+    if missing:
+        _fail("reference_index", f"names unknown record(s): {', '.join(missing)}",
+              code="missing_required", stage="dispatch")
+    return index
+
+
 def compile_task_packet(
     dispatch: Mapping[str, Any],
     binding: Mapping[str, Any],
@@ -3666,6 +3692,7 @@ def _compile_task_packet(
 
     root = Path(normalized_binding["worktree"])
     business_rules = _materialize_business_rules(normalized_dispatch, root)
+    reference_index = _materialize_reference_index(normalized_dispatch, root)
     existing_expected_absent = [
         path
         for path in normalized_dispatch["execution"]["expected_absent"]
@@ -3828,6 +3855,7 @@ def _compile_task_packet(
             else {"worker_baseline": worker_baseline}
         ),
         **({"business_rules": business_rules} if business_rules else {}),
+        **({"reference_index": reference_index} if reference_index else {}),
         "constitution_projection": constitution_projection,
         "execution_defaults": _execution_defaults(normalized_dispatch, normalized_binding),
         "input_ledger": {},

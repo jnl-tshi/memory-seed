@@ -6,6 +6,13 @@ All notable changes to Memory Seed are summarized here.
 
 ### Added
 
+- [2026-12-25] **Draft a Task Packet instead of writing its JSON.**
+  - `task-packet draft` / `memory_task_packet_draft` build a packet from an objective, files and handoff over a
+    few rounds, measure the binding, and report every problem at once. `task-packet render` accepts the draft,
+    or the objective directly.
+  - Packets may carry a reference index: one line each for related ADRs, business rules and decisions.
+  - Drafting reports likely missing links; `link approve` / `memory_link_approve` writes one you approve.
+  - Constitution 2.7: an orchestrator or user may approve a suggested link; it records the approver, and an approved successor of an ADR's current decision is queued for ADR review.
 - [2026-12-25] **Business rules register, separate from ADRs** (`.memory-seed/rules/`).
   - `memory-seed rules init | list | show | check | index | trace | propose | confirm | replace | withdraw | adopt`,
     with `memory_rules_*` MCP twins. Opt-in; nothing is created for projects that do not run `rules init`.
