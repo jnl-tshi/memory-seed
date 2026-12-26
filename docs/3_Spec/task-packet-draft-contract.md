@@ -30,7 +30,9 @@ Selection is by cited files and shared wording. It can miss relevant records and
 A suggestion is an unlinked newer-to-older decision pair sharing a file and title words. Nothing is
 written by drafting. `link approve <source> <target> --as related|evolves|replaces --by <name>` (or
 `memory_link_approve`) writes one into a link sidecar with `approved_by`, and rolls back if
-`links check` reports an error. It never moves an ADR's current decision.
+`links check` reports an error. It never moves an ADR's current decision; an approved `replaces` or `evolves` onto it is listed in the ADR
+review queue until the ADR is revised or recorded as reviewed with no change. A retracted link cannot be
+approved again.
 Authority: `docs/CONSTITUTION.md` v2.7, link corrections.
 
 ## Limits
