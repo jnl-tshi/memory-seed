@@ -10,7 +10,7 @@
     "link_assertions": 1515,
     "link_sidecar_files": 99,
     "project_manifests": 1,
-    "session_entries": 1355,
+    "session_entries": 1356,
     "session_files": 125,
     "topic_assertions": 1227,
     "topic_catalogs": 1,
@@ -232,7 +232,7 @@
   },
   "observed_actor_counts": {
     "agent_types": {
-      "claude": 794,
+      "claude": 795,
       "claude-opus-4-8": 25,
       "claude-sonnet-4-6": 20,
       "codex": 574
@@ -267,7 +267,7 @@
       "write-time": 823
     },
     "user_initials": {
-      "JNL": 1408,
+      "JNL": 1409,
       "USER": 5
     }
   }

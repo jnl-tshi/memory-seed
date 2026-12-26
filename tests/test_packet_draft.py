@@ -194,6 +194,37 @@ class PacketDraftTests(unittest.TestCase):
             timestamp="2026-08-03T09:00:00").ok)
         self.assertEqual([], _adr_head_reviews(self.root))
 
+    def test_retracting_one_decision_keeps_a_sibling_approval(self) -> None:
+        path = self.root / ".memory-seed" / "sessions" / "2026-08-01.md"
+        path.write_text(
+            path.read_text(encoding="utf-8")
+            + "## 2026-08-01 11:00 - Two changes\n\n```yaml\nentry_id: mse_drafttwo001\nuser_initials: JN\n"
+            "agent_type: codex\nproject_path: .\nsubproject_path: null\n```\n\n### Records\n\n"
+            "#### D1 - Decision: One\n\n- D: One.\n  - Scope: a.\n  - Disposition: done.\n- R: Why.\n\n#### D2 - Decision: Two\n\n- D: Two.\n  - Scope: a.\n  - Disposition: done.\n- R: Why.\n",
+            encoding="utf-8")
+        for minute, source in ((0, "d1"), (1, "d2")):
+            approve_link(self.root, f"mse_drafttwo001:{source}", "mse_draftold001", kind="evolves",
+                         approved_by="JN", now=datetime(2026, 8, 2, 10, minute))
+        retracted = apply_link_retract(
+            self.root, from_entry="mse_drafttwo001", kind="evolves", ref="d2 -> mse_draftold001",
+            timestamp="2026-08-02 10:02")
+        self.assertTrue(retracted.ok, retracted)
+        chunks = load_corpus(self.root, granularity="entry")
+        self.assertEqual(["mse_drafttwo001:d1"], [item[0] for item in approved_successors(self.root, chunks)])
+
+    def test_retired_and_duplicated_rules_are_reported_and_listed_consistently(self) -> None:
+        rules = self.root / ".memory-seed" / "rules" / "billing.md"
+        rules.write_text(
+            rules.read_text(encoding="utf-8")
+            + "\n### BR-002 - Old invoice footer {#br-002}\n\n- **Rule:** Gone.\n- **Source:** owner\n"
+            "- **Owner:** JN\n- **Status:** withdrawn\n"
+            "\n### BR-001 - Invoice copy {#br-001}\n\n- **Rule:** Copy.\n- **Source:** owner\n"
+            "- **Owner:** JN\n- **Status:** withdrawn\n", encoding="utf-8")
+        report = build_draft(self.root, self.draft(objective="", include=["BR-002"]))
+        self.assertIn("BR-002 is withdrawn", " ".join(item["message"] for item in report["problems"]))
+        listed = build_draft(self.root, self.draft())["packet"]["reference_index"]["rules"]
+        self.assertEqual([("BR-001", "confirmed")], [(row["id"], row["status"]) for row in listed])
+
     def test_retyped_edge_is_not_reported_as_approved(self) -> None:
         self.approve("evolves", 0)
         retracted = apply_link_retract(

@@ -202,16 +202,26 @@ def _rule_reference(rule: Any, root: Path, why: str = "") -> Reference:
     return Reference(rule.id, rule.title, rule.status, _relative(rule.path, root), rule.line, why)
 
 
+def _rules_by_id(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(every rule, those still in force), the first copy of a duplicated ID winning."""
+    from .rules import load_rules
+
+    every: dict[str, Any] = {}
+    live: dict[str, Any] = {}
+    for rule in load_rules(root):
+        every.setdefault(rule.id, rule)
+        if not rule.status.lower().startswith(("withdrawn", "replaced")):
+            live.setdefault(rule.id, rule)
+    return every, live
+
+
 def rank_rules(root: Path, objective: str, files: Sequence[str]) -> list[Reference]:
     """Rules named inside the files first, then rules worded like the objective."""
-    from .rules import has_register, load_rules
+    from .rules import has_register
 
     if not has_register(root):
         return []
-    rules = {
-        rule.id: rule for rule in load_rules(root)
-        if not rule.status.lower().startswith(("withdrawn", "replaced"))
-    }
+    rules = _rules_by_id(root)[1]
     named: dict[str, str] = {}
     for item in files:
         path = root / item
@@ -243,11 +253,10 @@ def materialize_index(root: Path, ids: Mapping[str, Sequence[str]]) -> tuple[dic
             for record in _adr_records(root) if record.path is not None
         }
     if ids.get("rules"):
-        from .rules import has_register, load_rules
+        from .rules import has_register
 
-        lookup["rules"] = {
-            rule.id: _rule_reference(rule, root) for rule in load_rules(root)
-        } if has_register(root) else {}
+        every, live = _rules_by_id(root) if has_register(root) else ({}, {})
+        lookup["rules"] = {key: _rule_reference(rule, root) for key, rule in {**every, **live}.items()}
     if ids.get("decisions"):
         chunks = decision_corpus(root)
         replaced = replaced_refs(chunks)

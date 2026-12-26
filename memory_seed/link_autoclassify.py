@@ -533,7 +533,8 @@ def approved_successors(cwd: str | Path, chunks: Sequence[Any]) -> list[tuple[st
                 # when a retyped edge of the same kind replaces it.
                 if any(
                     later >= written and old.kind == kind and old.ref.entry_id == ref.entry_id
-                    and old.ref.decision in (None, ref.decision)
+                    # the exact pair: a sibling decision's approval stands
+                    and (old.ref.source_decision, old.ref.decision) == (ref.source_decision, ref.decision)
                     for later, old in retracted.get(chunk.entry_id, ())
                 ):
                     continue

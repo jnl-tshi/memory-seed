@@ -566,7 +566,7 @@ def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> l
     behind is further behind, not differently behind.
     """
     try:
-        from .adr import adr_membership, iter_adrs
+        from .adr import _parse_adr_timestamp, adr_membership, iter_adrs
 
         records = list(iter_adrs(cwd))
         if not records:
@@ -612,10 +612,10 @@ def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> l
                     f"{_render_decision_key(key)} - propose a revision or record "
                     "reviewed-no-change"
                 )
-            # ADR events are stamped in UTC and link headings in local time, so both
-            # are compared as instants.
+            # ADR events are UTC and link headings local time, so both are compared
+            # as instants.
             answered = max(
-                (_instant(event.timestamp) for event in record.events if event.kind == "reviewed-no-change"),
+                (_parse_adr_timestamp(event.timestamp) for event in record.events if event.kind == "reviewed-no-change" and _parse_adr_timestamp(event.timestamp)),
                 default=None,
             )
             flagged = bool(heads)

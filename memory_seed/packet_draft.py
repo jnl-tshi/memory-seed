@@ -272,7 +272,7 @@ def build_draft(cwd: str | Path, draft: Mapping[str, Any]) -> dict[str, Any]:
             "--include <entry_id:dN>",
         ))
 
-    from .rules import has_register
+    from .rules import has_register, rule_reference_issues
 
     if choices["include"]["rules"] and not has_register(root):
         problems.append(_problem("include", "this project has no business rules register", "", "invalid_input"))
@@ -281,6 +281,14 @@ def build_draft(cwd: str | Path, draft: Mapping[str, Any]) -> dict[str, Any]:
         root, {"adrs": choices["include"]["adrs"], "rules": choices["include"]["rules"] if has_register(root) else []},
     )
     missing += _unknown_constitution(root, choices["include"]["constitution"])
+    if has_register(root):
+        # Withdrawn, replaced and duplicated rules would otherwise surface a round
+        # later, from the compiler. Unknown IDs are already listed above.
+        errors = rule_reference_issues(
+            root, [item for item in choices["include"]["rules"] if item not in missing],
+        ).errors
+        if errors:
+            problems.append(_problem("include", "; ".join(errors), "--exclude <rule_id>", "invalid_input"))
     if missing:
         problems.append(_problem("include", f"unknown record(s): {', '.join(missing)}", "", "invalid_input"))
     included_adrs = [{**row, "why": "you included it"} for row in named.get("adrs", [])]
