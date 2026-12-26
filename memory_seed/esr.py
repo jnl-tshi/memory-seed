@@ -25,7 +25,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -541,6 +541,11 @@ def _adr_sweep_candidates(
         return []
 
 
+def _instant(stamp: str) -> datetime:
+    """An aware datetime; a stamp with no offset is local time."""
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone()
+
+
 def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> list[str]:
     """ADRs whose authoritative head has an agreed `refines` or approved successor.
 
@@ -607,14 +612,15 @@ def _adr_head_reviews(cwd: Path, *, snapshot: CorpusSnapshot | None = None) -> l
                     f"{_render_decision_key(key)} - propose a revision or record "
                     "reviewed-no-change"
                 )
+            # ADR events are stamped in UTC and link headings in local time, so both
+            # are compared as instants.
             answered = max(
-                (event.timestamp[:16].replace("T", " ") for event in record.events
-                 if event.kind == "reviewed-no-change"),
-                default="",
+                (_instant(event.timestamp) for event in record.events if event.kind == "reviewed-no-change"),
+                default=None,
             )
             flagged = bool(heads)
             for source, kind, target, ordinal, written in approved:
-                if not parts or target != parts[0] or ordinal not in ("", parts[1] or "d1") or written <= answered:
+                if not parts or target != parts[0] or ordinal not in ("", parts[1] or "d1") or (answered and _instant(written) <= answered):
                     continue
                 label = "replaces" if kind == "replaces" else "builds-on"
                 primary.append(

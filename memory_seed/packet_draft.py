@@ -56,6 +56,11 @@ def new_draft() -> dict[str, Any]:
 
 def update_draft(draft: Mapping[str, Any], changes: Mapping[str, Any]) -> dict[str, Any]:
     """Apply one round: text and file lists replace, choices accumulate."""
+    if not isinstance(draft, Mapping):
+        raise ValueError("a draft must be an object")
+    for name, value in changes.items():
+        if name in _LIST_FIELDS and value and not isinstance(value, (list, tuple)):
+            raise ValueError(f"draft field {name} must be a list of text")
     unknown = sorted(set(changes) - set(_TEXT_FIELDS) - set(_LIST_FIELDS))
     if unknown:
         raise ValueError(f"unknown draft field(s): {', '.join(unknown)}")

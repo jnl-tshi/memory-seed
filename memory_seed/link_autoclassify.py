@@ -495,26 +495,50 @@ def approved_successors(cwd: str | Path, chunks: Sequence[Any]) -> list[tuple[st
         _ENTRY_ID_RE,
         _ENTRY_TS_YAML_RE,
         _frontmatter_list_refs,
+        _frontmatter_list_region,
+        _parse_retract,
         MEMORY_DIR_NAME,
         resolve_runtime,
     )
 
     links = resolve_runtime(cwd).workspace_root / MEMORY_DIR_NAME / "sessions" / "links"
     by_entry = {chunk.entry_id: chunk for chunk in chunks if chunk.entry_id}
-    found = []
+    blocks = []
+    retracted: dict[str, list[tuple[str, Any]]] = {}
     for path in sorted(links.rglob("*.md")):
-        for written, body in _ENTRY_TS_YAML_RE.findall(path.read_text(encoding="utf-8")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue  # the sidecar reader skips it too; `links check` reports it
+        for written, body in _ENTRY_TS_YAML_RE.findall(text):
             entry = _ENTRY_ID_RE.search(body)
-            chunk = by_entry.get(entry.group(1)) if entry else None
-            if chunk is None or not re.search(r"^approved_by:", body, re.MULTILINE):
-                continue
-            for kind in ("evolves", "replaces"):
-                for ref in _frontmatter_list_refs(body, kind):
-                    if ref.ok and kind in _live_kinds(
-                        chunk, ref.entry_id, ref.source_decision or "", ref.decision or "",
-                    ):
-                        source = chunk.entry_id + (f":{ref.source_decision}" if ref.source_decision else "")
-                        found.append((source, kind, ref.entry_id, ref.decision or "", written))
+            if entry:
+                blocks.append((written, body, entry))
+                for line in _frontmatter_list_region(body, "retracts").splitlines():
+                    parsed = _parse_retract(line.strip()[2:]) if line.strip().startswith("- ") else None
+                    if parsed and parsed.ok and parsed.ref is not None:
+                        retracted.setdefault(entry.group(1), []).append((written, parsed))
+    found = []
+    for written, body, entry in blocks:
+        chunk = by_entry.get(entry.group(1)) if entry else None
+        if chunk is None or not re.search(r"^approved_by:", body, re.MULTILINE):
+            continue
+        for kind in ("evolves", "replaces"):
+            for ref in _frontmatter_list_refs(body, kind):
+                if not ref.ok or kind not in _live_kinds(
+                    chunk, ref.entry_id, ref.source_decision or "", ref.decision or "",
+                ):
+                    continue
+                # A retraction written after the approval withdraws it, even
+                # when a retyped edge of the same kind replaces it.
+                if any(
+                    later >= written and old.kind == kind and old.ref.entry_id == ref.entry_id
+                    and old.ref.decision in (None, ref.decision)
+                    for later, old in retracted.get(chunk.entry_id, ())
+                ):
+                    continue
+                source = chunk.entry_id + (f":{ref.source_decision}" if ref.source_decision else "")
+                found.append((source, kind, ref.entry_id, ref.decision or "", written))
     return found
 
 

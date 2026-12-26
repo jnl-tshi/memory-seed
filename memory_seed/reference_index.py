@@ -109,7 +109,7 @@ def cited_files(chunk: Any, files: Sequence[str]) -> list[str]:
 
 def _decision_title(chunk: Any) -> str:
     heading = chunk.heading_path[-1] if chunk.heading_path else chunk.title
-    return re.sub(r"^(D[0-9]+\s*-\s*)?(Decision|Documentation)\b\s*:?\s*", "", heading).strip()
+    return re.sub(r"^(D[0-9]+\s*-\s*)?(Decision|Documentation)\s*(:\s*|$)", "", heading).strip()
 
 
 def _shown_title(chunk: Any) -> str:

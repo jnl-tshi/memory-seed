@@ -5,13 +5,13 @@ from __future__ import annotations
 import subprocess
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from memory_seed.adr import promote_decision, record_reviewed_no_change, transition_adr
 from memory_seed.core import apply_link_retract
-from memory_seed.esr import _adr_head_reviews
-from memory_seed.link_autoclassify import approve_link
+from memory_seed.esr import _adr_head_reviews, _instant
+from memory_seed.link_autoclassify import approve_link, approved_successors
 from memory_seed.mcp_server import call_tool
 from memory_seed.packet_draft import build_draft, format_report, new_draft, update_draft
 from memory_seed.packet_render import render_task_packet
@@ -187,10 +187,26 @@ class PacketDraftTests(unittest.TestCase):
         self.assertEqual([], _adr_head_reviews(self.root))
         self.approve("replaces", 1)
         self.assertIn("approved replaces successor mse_draftnew001", " ".join(_adr_head_reviews(self.root)))
+        (self.root / ".memory-seed" / "sessions" / "links" / "2026-08" / "2026-08-09.md").write_bytes(b"\xff\xfe")
+        self.assertIn("approved replaces", " ".join(_adr_head_reviews(self.root)))
         self.assertTrue(record_reviewed_no_change(
             self.root, adr_id="adr_cancelled", entry_id="mse_draftnew001", reason="Still holds.",
             timestamp="2026-08-03T09:00:00").ok)
         self.assertEqual([], _adr_head_reviews(self.root))
+
+    def test_retyped_edge_is_not_reported_as_approved(self) -> None:
+        self.approve("evolves", 0)
+        retracted = apply_link_retract(
+            self.root, from_entry="mse_draftnew001", kind="evolves", ref="mse_draftold001",
+            retype="refines", timestamp="2026-08-02 10:01")
+        self.assertTrue(retracted.ok, retracted)
+        chunks = load_corpus(self.root, granularity="entry")
+        self.assertEqual([], approved_successors(self.root, chunks))
+
+    def test_review_time_is_compared_as_an_instant(self) -> None:
+        local = datetime(2026, 8, 2, 10, 0).astimezone()
+        self.assertEqual(local, _instant("2026-08-02 10:00"))
+        self.assertEqual(local, _instant(local.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
 
     def test_approving_a_retracted_link_writes_nothing(self) -> None:
         written = self.root / self.approve("related", 0)["file"]
@@ -222,8 +238,8 @@ class PacketDraftTests(unittest.TestCase):
         self.assertIn("(a criterion, not a command)", prompt)
 
     def test_a_malformed_mcp_draft_is_an_error_not_a_crash(self) -> None:
-        for draft in ({"files": None}, {"objective": None}):
-            result = call_tool("memory_task_packet_draft", {"cwd": str(self.root), "draft": draft})
+        for extra in ({"draft": {"files": None}}, {"draft": {"objective": None}}, {"draft": "x"}, {"files": 5}, {"files": "abc"}):
+            result = call_tool("memory_task_packet_draft", {"cwd": str(self.root), **extra})
             self.assertEqual("invalid_input", result["error"]["code"])
 
     def test_backwards_link_is_rolled_back(self) -> None:
