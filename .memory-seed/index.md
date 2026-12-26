@@ -101,7 +101,7 @@ entry points matter.
 Precedence is: declared ratified Constitution → current concern-owning control file → accepted ADR
 head → session evidence → derived projection.
 
-- Constitution: [`docs/CONSTITUTION.md`](../docs/CONSTITUTION.md), **v2.3 ratified 2026-09-23, corrected 2026-09-24**.
+- Constitution: [`docs/CONSTITUTION.md`](../docs/CONSTITUTION.md), **v2.6 ratified 2026-12-25**.
 - Control-plane ownership: [`adr_control_file_authority`](decisions/adr_control_file_authority.md).
 - Edition authority boundary: [`adr_markdown_substrate`](decisions/adr_markdown_substrate.md) and the
   live [edition authority contract](../docs/3_Spec/edition-authority-contract.md).

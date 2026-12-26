@@ -125,6 +125,23 @@ class PacketRenderTests(unittest.TestCase):
         self.assertIn("`memory-seed session open-pr` from the task branch", pr_prompt)
         self.assertIn("Raw `gh pr create` / `gh pr merge` skip the fuse", pr_prompt)
 
+    def test_only_a_confirmed_rule_overrides_the_brief(self):
+        register = self.root / ".memory-seed" / "rules"
+        register.mkdir(parents=True)
+        (register / "visits.md").write_text(
+            "### BR-001 - Draft rule\n\n- **Rule:** Draft value.\n- **Source:** S\n"
+            "- **Owner:** team\n- **Status:** proposed\n",
+            encoding="utf-8",
+        )
+        for args in (("add", "."), ("commit", "-m", "rules")):
+            subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+        self.dispatch["business_rules"] = ["BR-001"]
+        packet = compile_task_packet(self.dispatch, runtime_binding(self.root), self.root)
+        prompt = render_task_packet(packet, "p.json")
+        self.assertIn('status="proposed"', prompt)
+        self.assertIn("A confirmed business rule wins over this brief", prompt)
+        self.assertIn("it does not override the brief", prompt)
+
     def test_tampered_packet_is_refused(self):
         packet = compile_task_packet(self.dispatch, runtime_binding(self.root), self.root)
         packet["dispatch"]["objective"] = "Something else."

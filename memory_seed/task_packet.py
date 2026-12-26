@@ -82,6 +82,7 @@ CONSTITUTION_PROJECTION_TARGETS = {
 
 _DISPATCH_KEYS = frozenset(
     {
+        "business_rules",
         "schema",
         "version",
         "objective",
@@ -808,6 +809,14 @@ def normalize_task_dispatch(dispatch: Mapping[str, Any]) -> dict[str, Any]:
         "memory_update_policy": memory_policy,
         "memory_checkpoints": checkpoints,
     }
+    # Written only when supplied, so dispatches of projects without a rules
+    # register keep their exact bytes and fingerprints.
+    if "business_rules" in dispatch:
+        rule_ids = _string_list(dispatch["business_rules"], "business_rules")
+        for index, rule_id in enumerate(rule_ids):
+            if re.fullmatch(r"BR-[0-9]{3,}", rule_id) is None:
+                _fail(f"business_rules[{index}]", "must be a business rule ID such as 'BR-047'")
+        normalized["business_rules"] = rule_ids
     if "planning_evidence" in dispatch:
         normalized["planning_evidence"] = _normalize_planning_evidence(dispatch["planning_evidence"])
     if "design_discovery" in dispatch:
@@ -3387,7 +3396,7 @@ def _validate_activation_packet(packet: Mapping[str, Any], cwd: str | Path) -> t
         if packet_version == TASK_PACKET_V2
         else _COMPILED_PACKET_KEYS
     )
-    _exact_keys(packet, "packet", packet_keys, required=packet_keys)
+    _exact_keys(packet, "packet", packet_keys | {"business_rules"}, required=packet_keys)
     canonical_task_packet_json(packet)
     dispatch = normalize_task_dispatch(_mapping(packet.get("dispatch"), "packet.dispatch"))
     _validate_design_discovery(dispatch, cwd)
@@ -3591,6 +3600,30 @@ def _log_packet_usage(
         return
 
 
+def _materialize_business_rules(dispatch: Mapping[str, Any], root: Path) -> list[dict[str, str]]:
+    """Quote the rules a brief names; a project with a register must name them."""
+    from .rules import find_rule, has_register, rule_reference_issues
+
+    ids = dispatch.get("business_rules")
+    if not has_register(root):
+        if ids:
+            _fail("business_rules", "names rules but this project has no rules register",
+                  code="missing_required", stage="dispatch")
+        return []
+    if ids is None:
+        _fail("business_rules", "is required where a rules register exists; use [] when no rule applies",
+              code="missing_required", stage="dispatch")
+    errors = rule_reference_issues(root, ids).errors
+    if errors:
+        _fail("business_rules", "; ".join(errors), code="missing_required", stage="dispatch")
+    result = []
+    for rule_id in ids:
+        rule = find_rule(root, rule_id)
+        result.append({"id": rule.id, "title": rule.title, "status": rule.status,
+                       "rule": rule.fields.get("Rule", "")})
+    return result
+
+
 def compile_task_packet(
     dispatch: Mapping[str, Any],
     binding: Mapping[str, Any],
@@ -3632,6 +3665,7 @@ def _compile_task_packet(
     normalized_environment = normalize_environment(environment)
 
     root = Path(normalized_binding["worktree"])
+    business_rules = _materialize_business_rules(normalized_dispatch, root)
     existing_expected_absent = [
         path
         for path in normalized_dispatch["execution"]["expected_absent"]
@@ -3793,6 +3827,7 @@ def _compile_task_packet(
             if packet_version in {TASK_PACKET_V2, TASK_PACKET_V3}
             else {"worker_baseline": worker_baseline}
         ),
+        **({"business_rules": business_rules} if business_rules else {}),
         "constitution_projection": constitution_projection,
         "execution_defaults": _execution_defaults(normalized_dispatch, normalized_binding),
         "input_ledger": {},

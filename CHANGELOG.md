@@ -4,6 +4,14 @@ All notable changes to Memory Seed are summarized here.
 
 ## Unreleased
 
+### Added
+
+- [2026-12-25] **Business rules register, separate from ADRs** (`.memory-seed/rules/`).
+  - `memory-seed rules init | list | show | check | index | trace | propose | confirm | replace | withdraw | adopt`,
+    with `memory_rules_*` MCP twins. Opt-in; nothing is created for projects that do not run `rules init`.
+  - In a project with a register, Task Dispatches must carry `business_rules` (possibly `[]`).
+  - Constitution 2.6: rules own what the product does, ADRs how; a conflict is flagged to the user.
+
 ## 2.25.1 - 2026-12-03
 
 ### Added

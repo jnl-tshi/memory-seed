@@ -36,7 +36,7 @@ _BLOCK_RE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DO
 _DECISION_REF_RE = re.compile(r"(?:ms-[0-9a-f]{8}|mse_[0-9a-z]{8,32}):d[1-9][0-9]*\Z")
 _BLOCK_KEYS = frozenset({"schema", "version", "defaults", "objectives", "implementation_plan"})
 _DEFAULT_KEYS = frozenset(
-    {"project_context", "execution", "retrieval", "budget", "constitution_refs", "packet_version", "memory_update_policy"}
+    {"project_context", "execution", "retrieval", "budget", "constitution_refs", "packet_version", "memory_update_policy", "business_rules"}
 )
 _DEFAULT_EXECUTION_KEYS = frozenset({"role", "persona", "capability_tier", "forbidden_files", "output_contract"})
 
@@ -195,6 +195,8 @@ def plan_dispatches(markdown: str, cwd: str | Path = ".", *, source: str | None 
             "memory_update_policy": defaults.get("memory_update_policy", "orchestrator"),
             "packet_version": defaults.get("packet_version", 2),
         }
+        if "business_rules" in defaults:
+            dispatch["business_rules"] = defaults["business_rules"]
         try:
             normalized = normalize_task_dispatch(dispatch)
         except TaskPacketValidationError as exc:

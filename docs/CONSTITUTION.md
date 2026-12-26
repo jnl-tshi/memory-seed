@@ -1,6 +1,6 @@
 # Memory Seed Constitution
 
-**Version:** 2.5 — **RATIFIED 2026-09-23** by JNL. Changes go through [Governance](#11-governance).
+**Version:** 2.6 — **RATIFIED 2026-12-25** by JNL. Changes go through [Governance](#11-governance).
 **Status:** Living document. Its substance changes only by amendment; the version also increments for
 evolution-class corrections, so the log below is a complete version history (see
 [Governance](#11-governance)).
@@ -399,6 +399,13 @@ decision rationale and evolution. Lower layers may operationalize higher ones bu
 or silently redefine them. Projects without a declared ratified Constitution remain valid and begin
 their authority chain at the concern-owning control file.
 
+<!-- constitution-ref: constitution:v2#business-rules -->
+<!-- constitution-topics: governance-profile -->
+Where a project keeps a business-rules register, a confirmed rule is authoritative for what the
+product does; an accepted ADR is authoritative for how the system does it. A rule prevails over a task
+brief. A conflict between a rule and an ADR is not resolved by rank: it is flagged to the user, and the
+work that depends on it waits.
+
 ### Version log
 
 Amendment rows change what the Constitution *requires*. Correction rows change only what it *reports*,
@@ -406,6 +413,7 @@ and say so.
 
 | Version | Date | Change | Ratified by |
 |---|---|---|---|
+| 2.6 | 2026-12-25 | **Amendment (additive): business rules in the authority order.** Adds the `business-rules` clause under control-plane precedence: rules own what the product does, ADRs how; a rule prevails over a brief; a rule/ADR conflict is flagged to the user. | JNL (answered "Ratify as written", 2026-12-25) |
 | 2.5 | 2026-09-27 | **Evolution (structural, not an amendment): per-clause topic tags.** Five clauses that no ADR binds gain a `constitution-topics` HTML-comment marker directly under their anchor, naming the controlled-vocabulary topics they govern (`adr-ledger-v2-migration`, `temporary-reflection-expiry`, `hosted-curated-removal`, `trust-first`, `lexical-normalization`). No clause text changes: the markers are invisible when rendered and are verified by a markers-stripped comparison. Retrieval now selects the relevant clauses instead of the whole document. It maps a topic to clauses through the ADRs that bind them (topics × governing/supporting bindings, derived at read time) and through these markers for the clauses no ADR reaches. The whole document is only the fallback when nothing matches. | JNL (approved the design-discovery evidence plan, 2026-09-27) |
 | 2.4 | 2026-09-25 | **Evolution (policy change, not an amendment): automatic lifecycle-link classification.** The §4 `link-corrections` clause drops the human gate on machine-suggested edges. Validated machine verdicts are now written as live, retractable `source: derived` edges carrying confidence and a grounding quote; `replaces`/`refines` need two agreeing runs; retrieval scales a machine `replaces` by its confidence; a human `verified:` record raises an edge to full weight; machine edges never move ADR heads. Invariant #2's per-edge approval clause (1.2) is unchanged: it governs editing entry YAML, which the automatic path never does. | JNL (explicit decision in the 2026-09-25 Codex session, confirmed live 2026-09-25) |
 | 2.3 | 2026-09-24 | **Correction (evolution-class, not an amendment): clause anchors re-namespaced to v2.** The 30 `constitution-ref` markers change from `constitution:v1#slug` to `constitution:v2#slug` to match the ratified v2 major; no clause text changes. Since v2.0 the Task Packet compiler had refused every packet because anchor and ratified majors disagreed. Earlier `constitution:vK#slug` names remain resolvable legacy aliases, so existing ADR bindings and dispatches keep validating; new ADR events must write the current name. | JNL (explicit live instruction, 2026-09-24) |
