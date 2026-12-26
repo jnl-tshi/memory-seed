@@ -1,5 +1,6 @@
 """Business rules register: parsing, checks, writes, briefs, tracing, adoption and packets."""
 
+import errno
 import json
 import subprocess
 from pathlib import Path
@@ -526,6 +527,20 @@ def test_a_failed_write_keeps_the_file(project):
     with pytest.raises(UnicodeEncodeError):
         rules.propose_rule(project, area="visits", title="\ud800", rule="R", source="S", owner="o", by="b")
     assert path.read_bytes() == before
+
+
+def test_a_full_disk_keeps_the_file(project, monkeypatch):
+    _register(project, _rule(1))
+    directory = project / ".memory-seed" / "rules"
+    before = {path.name: path.read_bytes() for path in directory.iterdir()}
+
+    def full_disk(_descriptor):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(rules.os, "fsync", full_disk)
+    with pytest.raises(OSError, match="No space left"):
+        rules.propose_rule(project, area="visits", title="T", rule="R", source="S", owner="o", by="b")
+    assert {path.name: path.read_bytes() for path in directory.iterdir()} == before
 
 
 @pytest.mark.parametrize("text", [

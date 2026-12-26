@@ -24,7 +24,7 @@ from .core import (
     _replace_top_level_block,
     resolve_runtime,
 )
-from .text_files import write_text_file
+from .text_files import normalize_text
 
 RULES_DIR_NAME = "rules"
 INDEX_START = "<!-- memory-seed-rules-index:start -->"
@@ -475,7 +475,7 @@ def _refresh_index(cwd: str | Path) -> bool:
     if found is None:
         return False
     if found[1] != found[2]:
-        write_text_file(found[0], found[2])
+        _save(found[0], found[2])
     return True
 
 
@@ -497,7 +497,7 @@ def _record_opt_in(root: Path) -> None:
     if not text.strip():
         text = f"schema_version: 1\nproject_id: {root.name}\n"
     block = "business_rules:\n  enabled: true\n  tests:\n    - tests"
-    write_text_file(path, _replace_top_level_block(text, "business_rules", block))
+    _save(path, _replace_top_level_block(text, "business_rules", block))
 
 
 def test_paths(cwd: str | Path = ".") -> list[str]:
@@ -521,7 +521,7 @@ def init_register(cwd: str | Path = ".") -> list[str]:
     readme = directory / "README.md"
     with _write_lock(directory):
         if not readme.exists():
-            write_text_file(readme, README_TEMPLATE)
+            _save(readme, README_TEMPLATE)
             _refresh_index(cwd)
             created.append(_relative(readme, runtime.workspace_root))
     _record_opt_in(runtime.workspace_root)
@@ -631,6 +631,35 @@ def _adopt(cwd: str | Path, source: str, *, dry_run: bool) -> AdoptResult:
     return result
 
 
+def _save(path: Path, content: str) -> None:
+    _replace_bytes(path, normalize_text(content).encode("utf-8"))
+
+
+def _replace_bytes(path: Path, data: bytes) -> None:
+    """Write beside the file and swap it in, so a failed write leaves the old one."""
+    target = Path(os.path.realpath(path))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+    try:
+        with temporary.open("xb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if target.exists():
+            os.chmod(temporary, target.stat().st_mode)
+        for attempt in range(50):
+            try:
+                os.replace(temporary, target)
+                break
+            except PermissionError:
+                # Windows refuses the swap while another process is reading the file.
+                if attempt == 49:
+                    raise
+                time.sleep(0.02)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _move_files(
     originals: Mapping[Path, bytes], moving: Mapping[Path, Path], rewritten: Mapping[Path, str]
 ) -> list[str]:
@@ -647,7 +676,7 @@ def _move_files(
             return [f"changed during the move, run it again: {', '.join(changed)}"]
         for new, text in rewritten.items():
             previous[new] = new.read_bytes() if new.is_file() else None
-            write_text_file(new, text)
+            _save(new, text)
         done = True
     finally:
         if not done:
@@ -655,7 +684,7 @@ def _move_files(
                 if content is None:
                     new.unlink(missing_ok=True)
                 else:
-                    new.write_bytes(content)
+                    _replace_bytes(new, content)
         for old, claim in claimed.items():
             if done:
                 claim.unlink()
@@ -804,7 +833,7 @@ def _append_proposal(
     updated = text.rstrip("\n") + "\n\n" + "\n".join(entry) + "\n"
     if not any(item.id == rule_id for item in parse_rules_text(updated, path)):
         return RuleWrite(False, issues=[f"{path.name} has a code block that is never closed; close it first"])
-    write_text_file(path, updated)
+    _save(path, updated)
     _refresh_index(cwd)
     return RuleWrite(True, rule_id, _relative(path, resolve_runtime(cwd).workspace_root))
 
@@ -849,7 +878,7 @@ def _set_fields(rule: Rule, updates: Mapping[str, str]) -> bool:
     after = next((item for item in parse_rules_text(updated, rule.path) if item.id == rule.id), None)
     if after is None or any(after.fields.get(name, "").split("\n")[0] != value for name, value in updates.items()):
         return False
-    write_text_file(rule.path, updated)
+    _save(rule.path, updated)
     return True
 
 
