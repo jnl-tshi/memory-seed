@@ -126,6 +126,8 @@ def _run_discovery(args: argparse.Namespace) -> int:
                 paths=args.path,
                 query=args.query,
                 search_limit=args.search_limit,
+                order=args.order,
+                min_relevance=args.min_relevance,
             )
             if args.pack_out and result["pack"] is not None:
                 Path(args.pack_out).write_text(
@@ -1695,6 +1697,14 @@ def main(argv: list[str] | None = None) -> int:
     discovery_evidence.add_argument("--path", action="append", default=[], help="Markdown path to include (repeatable)")
     discovery_evidence.add_argument("--query", default=None, help="free-text memory_search whose hits are pinned")
     discovery_evidence.add_argument("--search-limit", type=int, default=5)
+    discovery_evidence.add_argument(
+        "--order", choices=("relevance", "oldest"), default="relevance",
+        help="which --query hits are pinned: best matches, or the earliest relevant ones",
+    )
+    discovery_evidence.add_argument(
+        "--min-relevance", type=float, default=None,
+        help="with --order oldest: share of the best score a hit needs, 0 to 1 (default 0.4)",
+    )
     discovery_evidence.add_argument("--pack-out", default=None, help="write the Evidence Pack JSON here (for assess)")
     discovery_evidence.add_argument("--json", action="store_true", help="emit the full JSON result")
     discovery_evidence.add_argument("--cwd", default=".")

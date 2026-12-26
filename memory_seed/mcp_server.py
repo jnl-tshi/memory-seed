@@ -44,6 +44,7 @@ from .retrieval_adapters import (
     resolve_retrieval_input_pack,
 )
 from .semantic_cache import (
+    RECENCY_FLOOR,
     build_related_entry_graph,
     extract_memory_chunks,
     suggest_related_entries,
@@ -321,6 +322,8 @@ TOOLS: list[dict[str, Any]] = [
                 "paths": {"type": "array", "items": {"type": "string"}},
                 "query": {"type": "string"},
                 "search_limit": {"type": "integer", "default": 5},
+                "order": {"type": "string", "enum": ["relevance", "oldest"], "default": "relevance", "description": "Which query hits are pinned: best matches, or the earliest relevant ones."},
+                "min_relevance": {"type": "number", "default": 0.4},
                 "cwd": {"type": "string", "default": "."},
             },
             "additionalProperties": False,
@@ -471,7 +474,14 @@ TOOLS: list[dict[str, Any]] = [
                 "top_k": {"type": "integer", "default": 8},
                 "lambda_days": {"type": "number", "default": 0.01},
                 "recency_enabled": {"type": "boolean", "default": True},
-                "recency_floor": {"type": "number", "default": 0.15},
+                "recency_floor": {"type": "number", "default": RECENCY_FLOOR},
+                "order": {
+                    "type": "string",
+                    "enum": ["relevance", "oldest"],
+                    "default": "relevance",
+                    "description": "'oldest' finds original intent: keeps relevant matches (min_relevance of the best score, or the exact query phrase) and lists them oldest first, with recency, replaced-decision damping and boosts off. granularity then defaults to 'entry'.",
+                },
+                "min_relevance": {"type": "number", "default": 0.4, "description": "Only with order='oldest': share of the best score a result needs, 0 to 1."},
                 "semantic_enabled": {"type": "boolean", "default": True},
                 "user": {
                     "type": "string",
@@ -489,7 +499,7 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "enum": ["decision", "entry", "section"],
                     "default": "decision",
-                    "description": "Default 'decision' is the compatibility name for record granularity: one result per numbered Decision or Documentation record, keyed by its canonical mse_<id>:dN identity and carrying that record's whole DRAFTS block plus its record_kind, topics, and permitted edges; legacy entries without numbered headings return whole. 'entry' returns the ## entry as one unit; 'section' splits on ###+ headings.",
+                    "description": "With order='oldest' the default is 'entry'. Otherwise the default 'decision' is the compatibility name for record granularity: one result per numbered Decision or Documentation record, keyed by its canonical mse_<id>:dN identity and carrying that record's whole DRAFTS block plus its record_kind, topics, and permitted edges; legacy entries without numbered headings return whole. 'entry' returns the ## entry as one unit; 'section' splits on ###+ headings.",
                 },
                 "exclude_replaced": {
                     "type": "boolean",
@@ -1573,6 +1583,8 @@ def call_tool(
                     paths=list(args.get("paths") or []),
                     query=_optional_str(args, "query"),
                     search_limit=int(args.get("search_limit", 5)),
+                    order=str(args.get("order", "relevance")),
+                    min_relevance=None if args.get("min_relevance") is None else float(args["min_relevance"]),
                 )
             pack = args.get("pack")
             verdicts = args.get("verdicts")
@@ -1615,10 +1627,12 @@ def call_tool(
             today=today,
             lambda_days=float(args.get("lambda_days", 0.01)),
             recency_enabled=bool(args.get("recency_enabled", True)),
-            recency_floor=float(args.get("recency_floor", 0.15)),
+            recency_floor=float(args.get("recency_floor", RECENCY_FLOOR)),
+            order=str(args.get("order", "relevance")),
+            min_relevance=float(args.get("min_relevance", 0.4)),
             semantic_enabled=bool(args.get("semantic_enabled", True)),
             embedding_provider=args.get("_embedding_provider"),
-            granularity=str(args.get("granularity", "decision")),
+            granularity=_optional_str(args, "granularity"),
             user=_optional_str(args, "user"),
             date_from=_optional_date(args, "date_from"),
             date_to=_optional_date(args, "date_to"),

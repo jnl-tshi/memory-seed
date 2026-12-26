@@ -6,6 +6,14 @@ All notable changes to Memory Seed are summarized here.
 
 ### Added
 
+- [2026-12-26] **Oldest-first memory search, to find a feature's original intent.**
+  - `memory_search` takes `order="oldest"` with `min_relevance` (default 0.4): relevant matches, listed
+    oldest first, with recency, replaced-decision damping and boosts off, at entry granularity.
+  - `memory-seed discovery evidence --order oldest [--min-relevance N]` and `memory_discovery_evidence`
+    pin the earliest relevant `--query` hits instead of the best ones.
+  - The MCP `memory_search` `recency_floor` default is now 0.98, as in the library (was 0.15), so
+    age only separates near-ties in normal searches.
+
 - [2026-12-25] **Business rules register, separate from ADRs** (`.memory-seed/rules/`).
   - `memory-seed rules init | list | show | check | index | trace | propose | confirm | replace | withdraw | adopt`,
     with `memory_rules_*` MCP twins. Opt-in; nothing is created for projects that do not run `rules init`.

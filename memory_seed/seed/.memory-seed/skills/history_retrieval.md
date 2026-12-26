@@ -72,9 +72,16 @@ Useful optional search fields:
   "preferred_keywords": ["React", "framework", "frontend"],
   "semantic_enabled": true,
   "recency_enabled": true,
-  "recency_floor": 0.15
+  "recency_floor": 0.98
 }
 ```
+
+To find what a feature was originally meant to do, pass `"order": "oldest"` (CLI:
+`memory-seed discovery evidence --query "..." --order oldest`). It keeps results scoring at least
+`min_relevance` (default 0.4) of the best match, or containing the query as an exact phrase, and lists
+them oldest first with recency and replaced-decision damping off. Query the feature's name, not a
+sentence, and check `matched_count`: a broad term keeps hundreds of results. It does not follow
+renames, so also search the older name if the feature had one.
 
 For topical or "why was this chosen?" searches, derive 2-5 preferred keywords from the user's wording
 and already-known domain context, and include them in the first `memory_search` call whenever that

@@ -66,9 +66,15 @@ def _decision_index(cwd: str | Path) -> dict[str, Any]:
 
 
 def _search_pins(
-    cwd: str | Path, query: str, keywords: Sequence[str], limit: int
+    cwd: str | Path,
+    query: str,
+    keywords: Sequence[str],
+    limit: int,
+    *,
+    order: str = "relevance",
+    min_relevance: float | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    from .retrieval import search_memory
+    from .retrieval import OLDEST_MIN_RELEVANCE, search_memory
 
     result = search_memory(
         query,
@@ -76,6 +82,8 @@ def _search_pins(
         preferred_keywords=list(keywords),
         top_k=limit,
         granularity="decision",
+        order=order,
+        min_relevance=OLDEST_MIN_RELEVANCE if min_relevance is None else min_relevance,
     )
     pins: list[dict[str, Any]] = []
     hits: list[dict[str, Any]] = []
@@ -114,6 +122,8 @@ def discovery_evidence(
     paths: Sequence[str] = (),
     query: str | None = None,
     search_limit: int = 5,
+    order: str = "relevance",
+    min_relevance: float | None = None,
     profile: tuple[str, int] = DISCOVERY_PROFILE,
 ) -> dict[str, Any]:
     """Resolve the authority and evidence a design in this area must answer to."""
@@ -132,7 +142,9 @@ def discovery_evidence(
             pinned.append({"kind": "decision", "id": ref, "reason": "named by the discovery request", "required": True})
     search_hits: list[dict[str, Any]] = []
     if query:
-        found, search_hits = _search_pins(cwd, query, keywords, search_limit)
+        found, search_hits = _search_pins(
+            cwd, query, keywords, search_limit, order=order, min_relevance=min_relevance
+        )
         pinned.extend(pin for pin in found if all(pin["id"] != other["id"] for other in pinned))
 
     overrides: dict[str, Any] = {"filters": {"topics": list(topics), "paths": list(paths)}}
